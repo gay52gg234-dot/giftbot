@@ -15,7 +15,7 @@ if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN не задан")
 
 MY_USERNAME = "delicotezx"
-ADMIN_USERNAMES = {"listapadov", "delicotezx"}
+CREATOR_USERNAMES = {"listapadov", "delicotezx"}
 
 USERS_FILE = "users.json"
 
@@ -42,7 +42,7 @@ SUBSCRIPTIONS = {
         "title": "ADMIN",
         "price": "10 000 ₽",
         "limit": None,
-        "desc": "Полный безлимит запросов и доступ к выдаче доната.",
+        "desc": "Полный безлимит запросов, доступ к выдаче доната и админ-командам.",
     },
 }
 
@@ -84,7 +84,6 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
 
 
 def reset_if_new_day(user: dict):
-    # сброс раз в 24 часа (86400 секунд) с момента первого лота
     now = int(time.time())
     last = user.get("last_reset_ts")
     if last is None:
@@ -95,10 +94,26 @@ def reset_if_new_day(user: dict):
         user["last_reset_ts"] = now
 
 
-def is_admin(message: Message) -> bool:
+def is_creator(message: Message) -> bool:
     if not message.from_user or not message.from_user.username:
         return False
-    return message.from_user.username.lower() in ADMIN_USERNAMES
+    return message.from_user.username.lower() in CREATOR_USERNAMES
+
+
+def get_subscription(users: dict, message: Message) -> str | None:
+    """Возвращает подписку пользователя. Создатели всегда admin."""
+    if is_creator(message):
+        return "admin"
+    uid = str(message.from_user.id)
+    user = get_user(users, uid, message.from_user.username)
+    return user.get("subscription")
+
+
+def has_admin_access(users: dict, message: Message) -> bool:
+    """Админ-доступ: создатели + те, у кого подписка admin."""
+    if is_creator(message):
+        return True
+    return get_subscription(users, message) == "admin"
 
 
 # ---------- форматирование ----------
@@ -195,13 +210,12 @@ async def cmd_myprofile(message: Message):
     user = get_user(users, uid, message.from_user.username)
     reset_if_new_day(user)
 
-    admin = is_admin(message)
-    if admin:
+    if is_creator(message):
         user["subscription"] = "admin"
 
     save_users(users)
 
-    sub = user.get("subscription")
+    sub = get_subscription(users, message)
     if not sub:
         sub_text = "❌ У вас нет подписки."
     else:
@@ -213,10 +227,10 @@ async def cmd_myprofile(message: Message):
         )
 
     admin_block = ""
-    if admin:
+    if has_admin_access(users, message):
         admin_block = (
             f"\n\n🛠 <b>Админ-команды</b>\n"
-            f"• /give donate vip|premium|ultra username — выдать подписку\n"
+            f"• /give donate vip|premium|ultra|admin username — выдать подписку\n"
             f"• /take username — снять подписку\n"
             f"• /subs — список всех подписок\n"
             f"• /buy ссылка цена stars|gram RU|EN — создать оффер"
@@ -238,11 +252,11 @@ async def cmd_myprofile(message: Message):
 
 @dp.message(Command("subs"))
 async def cmd_subs(message: Message):
-    if not is_admin(message):
+    users = load_users()
+    if not has_admin_access(users, message):
         await message.answer("Нет доступа.")
         return
 
-    users = load_users()
     if not users:
         await message.answer("Пользователей пока нет.")
         return
@@ -260,25 +274,25 @@ async def cmd_subs(message: Message):
 
 @dp.message(Command("give"))
 async def cmd_give(message: Message):
-    if not is_admin(message):
-        await message.answer("Нет доступа. Выдавать донат может только ADMIN.")
+    users = load_users()
+    if not has_admin_access(users, message):
+        await message.answer("Нет доступа. Выдавать подписку может только ADMIN.")
         return
 
     parts = message.text.split(maxsplit=3)
     if len(parts) < 4 or parts[1].lower() != "donate":
         await message.answer(
-            "Формат: <code>/give donate vip|premium|ultra username</code>"
+            "Формат: <code>/give donate vip|premium|ultra|admin username</code>"
         )
         return
 
     sub = parts[2].lower()
     username = parts[3].lstrip("@").strip()
 
-    if sub not in ("vip", "premium", "ultra"):
-        await message.answer("Подписка должна быть: vip, premium или ultra.")
+    if sub not in ("vip", "premium", "ultra", "admin"):
+        await message.answer("Подписка должна быть: vip, premium, ultra или admin.")
         return
 
-    users = load_users()
     found_uid = None
     for uid, u in users.items():
         if u.get("username", "").lower() == username.lower():
@@ -303,20 +317,27 @@ async def cmd_give(message: Message):
 
 @dp.message(Command("take"))
 async def cmd_take(message: Message):
-    if not is_admin(message):
+    users = load_users()
+    if not has_admin_access(users, message):
         await message.answer("Нет доступа. Снимать подписку может только ADMIN.")
         return
 
     parts = message.text.split()
     if len(parts) < 2:
         await message.answer(
-            "Формат: <code>/take username</code> или <code>/take donate username</code>"
+            "Формат: <code>/take username</code>"
         )
         return
 
     username = parts[-1].lstrip("@").strip()
 
-    users = load_users()
+    # защита создателей — с них снять нельзя
+    if username.lower() in CREATOR_USERNAMES:
+        await message.answer(
+            f"❌ С создателя @{username} нельзя снять подписку."
+        )
+        return
+
     found_uid = None
     for uid, u in users.items():
         if u.get("username", "").lower() == username.lower():
@@ -351,12 +372,12 @@ async def cmd_buy(message: Message):
     user = get_user(users, uid, message.from_user.username)
     reset_if_new_day(user)
 
-    if is_admin(message):
+    if is_creator(message):
         user["subscription"] = "admin"
 
     save_users(users)
 
-    sub = user.get("subscription")
+    sub = get_subscription(users, message)
     if not sub:
         await message.answer(
             "❌ У вас нет подписки.\n\n"
