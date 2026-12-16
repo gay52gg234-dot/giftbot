@@ -24,36 +24,13 @@ USERS_FILE = "users.json"
 STATE_FILE = "state.json"
 
 SUBSCRIPTIONS = {
-    "vip": {
-        "title": "VIP",
-        "price": "350 ₽",
-        "limit": 3,
-        "desc": "3 лота в день.",
-    },
-    "premium": {
-        "title": "PREMIUM",
-        "price": "1000 ₽",
-        "limit": 7,
-        "desc": "7 лотов в день.",
-    },
-    "ultra": {
-        "title": "ULTRA",
-        "price": "3000 ₽",
-        "limit": None,
-        "desc": "Безлимитное количество лотов.",
-    },
-    "admin": {
-        "title": "ADMIN",
-        "price": "10 000 ₽",
-        "limit": None,
-        "desc": "Полный безлимит запросов, доступ к выдаче доната и админ-командам.",
-    },
+    "vip": {"title": "VIP", "price": "350 ₽", "limit": 3, "desc": "3 лота в день."},
+    "premium": {"title": "PREMIUM", "price": "1000 ₽", "limit": 7, "desc": "7 лотов в день."},
+    "ultra": {"title": "ULTRA", "price": "3000 ₽", "limit": None, "desc": "Безлимитное количество лотов."},
+    "admin": {"title": "ADMIN", "price": "10 000 ₽", "limit": None, "desc": "Полный безлимит запросов, доступ к выдаче доната и админ-командам."},
 }
 
-bot = Bot(
-    token=BOT_TOKEN,
-    default=DefaultBotProperties(parse_mode=ParseMode.HTML)
-)
+bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 
 
@@ -126,16 +103,19 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
     else:
         if username:
             users[uid]["username"] = username
-        users[uid].setdefault("can_choose_username", False)
-        users[uid].setdefault("sub_until_ts", None)
-        users[uid].setdefault("last_seen_ts", int(time.time()))
-        users[uid].setdefault("referred_by", None)
-        users[uid].setdefault("ref_count", 0)
-        users[uid].setdefault("bonus_lots", 0)
-        users[uid].setdefault("started", False)
-        users[uid].setdefault("subscribed", False)
-        users[uid].setdefault("join_request_pending", False)
-        users[uid].setdefault("blocked", False)
+        for k, v in {
+            "can_choose_username": False,
+            "sub_until_ts": None,
+            "last_seen_ts": int(time.time()),
+            "referred_by": None,
+            "ref_count": 0,
+            "bonus_lots": 0,
+            "started": False,
+            "subscribed": False,
+            "join_request_pending": False,
+            "blocked": False,
+        }.items():
+            users[uid].setdefault(k, v)
     return users[uid]
 
 
@@ -194,28 +174,13 @@ def can_choose_username(users: dict, message: Message) -> bool:
     return bool(user.get("can_choose_username"))
 
 
-# ---------- проверка подписки на канал ----------
+# ---------- проверка подписки ----------
 
 def subscribe_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="📢 Подписаться на канал",
-            url=f"https://t.me/{CHANNEL_ID.lstrip('@')}"
-        )],
-        [InlineKeyboardButton(
-            text="✅ Я подписался",
-            callback_data="check_sub"
-        )],
+        [InlineKeyboardButton(text="📢 Подписаться на канал", url=f"https://t.me/{CHANNEL_ID.lstrip('@')}")],
+        [InlineKeyboardButton(text="✅ Я подписался", callback_data="check_sub")],
     ])
-
-
-async def is_subscribed(uid: int) -> bool:
-    try:
-        member = await bot.get_chat_member(CHANNEL_ID, uid)
-        return member.status in ("member", "administrator", "creator")
-    except Exception as e:
-        print(f"Не удалось проверить подписку на канал: {e}")
-        return False
 
 
 async def require_subscription(message: Message) -> bool:
@@ -261,7 +226,7 @@ async def require_subscription(message: Message) -> bool:
     return False
 
 
-# ---------- парсинг времени ----------
+# ---------- время ----------
 
 def parse_duration(text: str) -> int | None:
     text = text.strip().lower()
@@ -332,19 +297,13 @@ def offer_text(price: float, currency: str, lang: str, link: str, buyer_username
 def offer_kb(buyer_username: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(
-                text="❌ Отменить",
-                url="https://t.me/delicotezx"
-            ),
-            InlineKeyboardButton(
-                text="✅ Принять",
-                url=f"tg://send_gift?to={buyer_username}"
-            ),
+            InlineKeyboardButton(text="❌ Отменить", url="https://t.me/delicotezx"),
+            InlineKeyboardButton(text="✅ Принять", url=f"tg://send_gift?to={buyer_username}"),
         ]
     ])
 
 
-# ---------- команды ----------
+# ---------- обработчики ----------
 
 @dp.chat_join_request()
 async def on_join_request(request):
@@ -353,12 +312,8 @@ async def on_join_request(request):
     user = get_user(users, uid, request.from_user.username)
     user["join_request_pending"] = True
     save_users(users)
-
     try:
-        await bot.send_message(
-            int(uid),
-            "📨 Заявка в канал отправлена. Доступ к боту открыт."
-        )
+        await bot.send_message(int(uid), "📨 Заявка в канал отправлена. Доступ к боту открыт.")
     except Exception:
         pass
 
@@ -380,10 +335,7 @@ async def cmd_start(message: Message):
                 if ref_user["ref_count"] % 2 == 0:
                     ref_user["bonus_lots"] = ref_user.get("bonus_lots", 0) + 1
                     try:
-                        await bot.send_message(
-                            int(ref_id),
-                            "🎁 По вашей ссылке зашли 2 друга — вам начислен <b>1 бонусный оффер</b>!"
-                        )
+                        await bot.send_message(int(ref_id), "🎁 По вашей ссылке зашли 2 друга — вам начислен <b>1 бонусный оффер</b>!")
                     except Exception:
                         pass
 
@@ -416,21 +368,10 @@ async def cb_check_sub(callback: CallbackQuery):
         await callback.answer("Вы заблокированы.", show_alert=True)
         return
 
-    if username in SKIP_SUB_USERNAMES:
+    if username in SKIP_SUB_USERNAMES or user.get("join_request_pending"):
         user["subscribed"] = True
         save_users(users)
-        await callback.message.edit_text(
-            "✅ Доступ открыт.\n\nПрофиль: /myprofile"
-        )
-        await callback.answer("Готово")
-        return
-
-    if user.get("join_request_pending"):
-        user["subscribed"] = True
-        save_users(users)
-        await callback.message.edit_text(
-            "✅ Заявка засчитана. Доступ открыт.\n\nПрофиль: /myprofile"
-        )
+        await callback.message.edit_text("✅ Доступ открыт.\n\nПрофиль: /myprofile")
         await callback.answer("Готово")
         return
 
@@ -439,9 +380,7 @@ async def cb_check_sub(callback: CallbackQuery):
         if member.status in ("member", "administrator", "creator"):
             user["subscribed"] = True
             save_users(users)
-            await callback.message.edit_text(
-                "✅ Подписка подтверждена. Доступ открыт.\n\nПрофиль: /myprofile"
-            )
+            await callback.message.edit_text("✅ Подписка подтверждена. Доступ открыт.\n\nПрофиль: /myprofile")
             await callback.answer("Готово")
             return
     except Exception as e:
@@ -471,19 +410,13 @@ async def cmd_myprofile(message: Message):
         sub_text = "❌ У вас нет подписки."
     else:
         s = SUBSCRIPTIONS[sub]
-        sub_text = (
-            f"✅ <b>{s['title']}</b>\n"
-            f"💰 Стоимость: {s['price']}\n"
-            f"📦 {s['desc']}"
-        )
+        sub_text = f"✅ <b>{s['title']}</b>\n💰 Стоимость: {s['price']}\n📦 {s['desc']}"
         until = user.get("sub_until_ts")
         if until is not None:
             left = max(0, until - int(time.time()))
             sub_text += f"\n⏳ Осталось: {format_duration(left)}"
 
-    prava_text = ""
-    if can_choose_username(users, message):
-        prava_text = "\n\n🔑 Право указывать юзернейм: <b>есть</b>"
+    prava_text = "\n\n🔑 Право указывать юзернейм: <b>есть</b>" if can_choose_username(users, message) else ""
 
     bot_username = (await bot.get_me()).username
     ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
@@ -505,8 +438,8 @@ async def cmd_myprofile(message: Message):
             admin_block += (
                 f"• /give tempdonate username vip|premium|ultra 2h — временная подписка\n"
                 f"• /give prava username — выдать право указывать юзернейм\n"
-                f"• /take username — снять подписку (только создатели)\n"
-                f"• /take prava username — снять право (только создатели)\n"
+                f"• /take username — снять подписку\n"
+                f"• /take prava username — снять право\n"
                 f"• /block username — заблокировать навсегда\n"
                 f"• /unblock username / /unban username — разблокировать\n"
                 f"• /stats — количество пользователей\n"
@@ -544,7 +477,6 @@ async def cmd_block(message: Message):
         return
 
     username = parts[1].lstrip("@").strip().lower()
-
     users = load_users()
     found_uid = None
     for uid, u in users.items():
@@ -561,12 +493,8 @@ async def cmd_block(message: Message):
     save_users(users)
 
     await message.answer(f"⛔ Пользователь @{username} заблокирован навсегда.")
-
     try:
-        await bot.send_message(
-            int(found_uid),
-            "⛔ Вы заблокированы в боте и больше не можете им пользоваться."
-        )
+        await bot.send_message(int(found_uid), "⛔ Вы заблокированы в боте и больше не можете им пользоваться.")
     except Exception:
         pass
 
@@ -583,7 +511,6 @@ async def cmd_unblock(message: Message):
         return
 
     username = parts[1].lstrip("@").strip().lower()
-
     users = load_users()
     found_uid = None
     for uid, u in users.items():
@@ -600,12 +527,8 @@ async def cmd_unblock(message: Message):
     save_users(users)
 
     await message.answer(f"✅ Пользователь @{username} разблокирован.")
-
     try:
-        await bot.send_message(
-            int(found_uid),
-            "✅ Вы разблокированы в боте."
-        )
+        await bot.send_message(int(found_uid), "✅ Вы разблокированы в боте.")
     except Exception:
         pass
 
@@ -637,9 +560,7 @@ async def cmd_stats(message: Message):
         bl = " ⛔" if u.get("blocked") else ""
         lines.append(f"{st} @{uname} — {sub}{bl}")
 
-    await message.answer(
-        "📊 <b>Статистика</b>\n\n" + "\n".join(lines)
-    )
+    await message.answer("📊 <b>Статистика</b>\n\n" + "\n".join(lines))
 
 
 @dp.message(Command("subs"))
@@ -669,9 +590,7 @@ async def cmd_subs(message: Message):
         lines.append(f"@{uname} — {sub}{prava}")
 
     save_users(users)
-    await message.answer(
-        "📋 <b>Подписки пользователей</b>\n\n" + "\n".join(lines)
-    )
+    await message.answer("📋 <b>Подписки пользователей</b>\n\n" + "\n".join(lines))
 
 
 @dp.message(Command("give"))
@@ -685,7 +604,6 @@ async def cmd_give(message: Message):
         return
 
     parts = message.text.split(maxsplit=4)
-
     if len(parts) < 3:
         await message.answer(
             "Формат:\n"
@@ -707,7 +625,6 @@ async def cmd_give(message: Message):
             return
 
         username = parts[2].lstrip("@").strip()
-
         found_uid = None
         for uid, u in users.items():
             if u.get("username", "").lower() == username.lower():
@@ -715,26 +632,16 @@ async def cmd_give(message: Message):
                 break
 
         if not found_uid:
-            await message.answer(
-                f"Пользователь @{username} не найден в базе. "
-                f"Он должен сначала написать боту /start или /myprofile."
-            )
+            await message.answer(f"Пользователь @{username} не найден в базе. Он должен сначала написать боту /start или /myprofile.")
             return
 
         user = users[found_uid]
         user["can_choose_username"] = True
         save_users(users)
 
-        await message.answer(
-            f"✅ Пользователю @{username} выдано право указывать юзернейм."
-        )
-
+        await message.answer(f"✅ Пользователю @{username} выдано право указывать юзернейм.")
         try:
-            await bot.send_message(
-                int(found_uid),
-                "🔑 Вам выдано право указывать юзернейм в /buy.\n\n"
-                "Теперь вы можете создавать офферы на любой юзернейм."
-            )
+            await bot.send_message(int(found_uid), "🔑 Вам выдано право указывать юзернейм в /buy.\n\nТеперь вы можете создавать офферы на любой юзернейм.")
         except Exception:
             pass
         return
@@ -783,10 +690,7 @@ async def cmd_give(message: Message):
                 break
 
         if not found_uid:
-            await message.answer(
-                f"Пользователь @{username} не найден в базе. "
-                f"Он должен сначала написать боту /start или /myprofile."
-            )
+            await message.answer(f"Пользователь @{username} не найден в базе. Он должен сначала написать боту /start или /myprofile.")
             return
 
         user = users[found_uid]
@@ -795,11 +699,7 @@ async def cmd_give(message: Message):
         save_users(users)
 
         s = SUBSCRIPTIONS[sub]
-        await message.answer(
-            f"✅ Пользователю @{username} выдана временная подписка "
-            f"<b>{s['title']}</b> на {format_duration(seconds)}."
-        )
-
+        await message.answer(f"✅ Пользователю @{username} выдана временная подписка <b>{s['title']}</b> на {format_duration(seconds)}.")
         try:
             await bot.send_message(
                 int(found_uid),
@@ -835,10 +735,7 @@ async def cmd_give(message: Message):
             break
 
     if not found_uid:
-        await message.answer(
-            f"Пользователь @{username} не найден в базе. "
-            f"Он должен сначала написать боту /start или /myprofile."
-        )
+        await message.answer(f"Пользователь @{username} не найден в базе. Он должен сначала написать боту /start или /myprofile.")
         return
 
     user = users[found_uid]
@@ -846,10 +743,7 @@ async def cmd_give(message: Message):
     user["sub_until_ts"] = None
     save_users(users)
 
-    await message.answer(
-        f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b> навсегда."
-    )
-
+    await message.answer(f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b> навсегда.")
     try:
         s = SUBSCRIPTIONS[sub]
         await bot.send_message(
@@ -877,7 +771,6 @@ async def cmd_take(message: Message):
 
     if len(parts) >= 3 and parts[1].lower() == "prava":
         username = parts[2].lstrip("@").strip()
-
         found_uid = None
         for uid, u in users.items():
             if u.get("username", "").lower() == username.lower():
@@ -897,29 +790,20 @@ async def cmd_take(message: Message):
         save_users(users)
 
         await message.answer(f"✅ У пользователя @{username} снято право указывать юзернейм.")
-
         try:
-            await bot.send_message(
-                int(found_uid),
-                "⚠️ У вас снято право указывать юзернейм в /buy.\n\n"
-                "Теперь офферы будут вести на @delicotezx."
-            )
+            await bot.send_message(int(found_uid), "⚠️ У вас снято право указывать юзернейм в /buy.\n\nТеперь офферы будут вести на @delicotezx.")
         except Exception:
             pass
         return
 
     if len(parts) < 2:
-        await message.answer(
-            "Формат:\n<code>/take username</code>\n<code>/take prava username</code>"
-        )
+        await message.answer("Формат:\n<code>/take username</code>\n<code>/take prava username</code>")
         return
 
     username = parts[-1].lstrip("@").strip()
 
     if username.lower() in CREATOR_USERNAMES:
-        await message.answer(
-            f"❌ С создателя @{username} нельзя снять подписку."
-        )
+        await message.answer(f"❌ С создателя @{username} нельзя снять подписку.")
         return
 
     found_uid = None
@@ -942,13 +826,8 @@ async def cmd_take(message: Message):
     save_users(users)
 
     await message.answer(f"✅ У пользователя @{username} подписка снята.")
-
     try:
-        await bot.send_message(
-            int(found_uid),
-            "⚠️ Ваша подписка была снята.\n\n"
-            "По вопросам подписки — @delicotezx"
-        )
+        await bot.send_message(int(found_uid), "⚠️ Ваша подписка была снята.\n\nПо вопросам подписки — @delicotezx")
     except Exception:
         pass
 
@@ -971,10 +850,7 @@ async def cmd_buy(message: Message):
 
     sub = get_subscription(users, message)
     if not sub:
-        await message.answer(
-            "❌ У вас нет подписки.\n\n"
-            f"По вопросам подписки — @{MY_USERNAME}"
-        )
+        await message.answer(f"❌ У вас нет подписки.\n\nПо вопросам подписки — @{MY_USERNAME}")
         return
 
     s = SUBSCRIPTIONS[sub]
@@ -987,4 +863,42 @@ async def cmd_buy(message: Message):
             save_users(users)
         else:
             await message.answer(
-                f"⚠️ Лимит лотов на сегодня
+                f"⚠️ Лимит лотов на сегодня исчерпан ({limit} в день).\n\n"
+                f"Хочешь больше — оформи подписку выше, пригласи друзей (реф. программа) или подожди до завтра."
+            )
+            return
+    else:
+        user["lots_today"] = user.get("lots_today", 0) + 1
+        save_users(users)
+
+    parts = message.text.split(maxsplit=5)
+    if len(parts) < 5:
+        await message.answer(
+            "Формат: <code>/buy ссылка цена stars|gram RU|EN</code>\n"
+            "Пример: <code>/buy https://t.me/nft/SharpTongue-3810 25000 stars RU</code>"
+        )
+        return
+
+    _, link, price_str, currency, lang = parts[:5]
+    target_username = parts[5].lstrip("@").strip() if len(parts) == 6 else None
+
+    currency = currency.lower()
+    lang = lang.upper()
+
+    if currency not in ("stars", "gram") or lang not in ("RU", "EN"):
+        await message.answer("Валюта: stars|gram, язык: RU|EN")
+        return
+
+    try:
+        price = float(price_str)
+    except ValueError:
+        await message.answer("Цена должна быть числом.")
+        return
+
+    if can_choose_username(users, message):
+        final_username = target_username or message.from_user.username
+        if not final_username:
+            await message.answer("⚠️ У тебя не установлен юзернейм в Telegram.")
+            return
+    else:
+        final
