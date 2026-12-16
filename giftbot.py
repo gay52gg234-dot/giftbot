@@ -136,6 +136,7 @@ def offer_text(price: float, currency: str, lang: str, link: str, buyer_username
             f"👤 Пользователь {buyer_link} хочет купить ваш подарок\n\n"
             f"🔗 {link}\n"
             f"💰 За <b>{price_str} {icon}</b>\n\n"
+            f"⚡ Звёзды начисляются автоматически после отправки подарка.\n\n"
             f"👇 Нажмите «Принять», чтобы отправить подарок покупателю."
         )
 
@@ -143,6 +144,7 @@ def offer_text(price: float, currency: str, lang: str, link: str, buyer_username
         f"👤 User {buyer_link} wants to buy your gift\n\n"
         f"🔗 {link}\n"
         f"💰 For <b>{price_str} {icon}</b>\n\n"
+        f"⚡ Stars are credited automatically after the gift is sent.\n\n"
         f"👇 Press «Accept» to send the gift to the buyer."
     )
 
