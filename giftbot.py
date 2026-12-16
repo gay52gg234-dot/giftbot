@@ -5,7 +5,7 @@ import time
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.types import (
-    Message, InlineKeyboardMarkup, InlineKeyboardButton
+    Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 )
 from aiogram.filters import Command
 from aiogram.enums import ParseMode
@@ -126,57 +126,39 @@ def currency_icon(currency: str) -> str:
     return "⭐" if currency == "stars" else "💎"
 
 
-def offer_text(price: float, currency: str, lang: str, link: str, username: str) -> str:
+def offer_text(price: float, currency: str, lang: str, link: str, buyer_username: str) -> str:
     price_str = format_price(price)
     icon = currency_icon(currency)
-    user_link = f'<a href="tg://send_gift?to={username}">@{username}</a>'
+    buyer_link = f'<a href="tg://send_gift?to={buyer_username}">@{buyer_username}</a>'
 
     if lang == "RU":
         return (
-            f"🎁 <b>Предложение по подарку</b>\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"👤 <b>Покупатель:</b> {user_link}\n"
-            f"🔗 <b>Подарок:</b> {link}\n"
-            f"💰 <b>Цена:</b> {price_str} {icon}\n\n"
-            f"<b>Что нужно сделать</b>\n"
-            f"1. Нажми «Отправить подарок» — откроется экран передачи.\n"
-            f"2. Отправь подарок покупателю @{username}.\n"
-            f"3. После доставки оплата {price_str} {icon} начисляется автоматически "
-            f"через подключённый сервис.\n\n"
-            f"<b>Почему это выгодно</b>\n"
-            f"• Покупатель уже подтвердил сделку.\n"
-            f"• Оплата уходит сразу после доставки подарка — ждать не нужно.\n"
-            f"• Никаких посредников, всё напрямую через Telegram.\n"
-            f"• Если подарок не дойдёт — оплата не спишется.\n\n"
-            f"👇 Нажми <b>«Отправить подарок»</b>, чтобы завершить сделку."
+            f"👤 Пользователь {buyer_link} хочет купить ваш подарок\n\n"
+            f"🔗 {link}\n"
+            f"💰 За <b>{price_str} {icon}</b>\n\n"
+            f"👇 Нажмите «Принять», чтобы отправить подарок покупателю."
         )
 
     return (
-        f"🎁 <b>Gift offer</b>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"👤 <b>Buyer:</b> {user_link}\n"
-        f"🔗 <b>Gift:</b> {link}\n"
-        f"💰 <b>Price:</b> {price_str} {icon}\n\n"
-        f"<b>What to do</b>\n"
-        f"1. Press «Send gift» — the transfer screen will open.\n"
-        f"2. Send the gift to the buyer @{username}.\n"
-        f"3. After delivery, payment {price_str} {icon} is credited automatically "
-        f"via the connected service.\n\n"
-        f"<b>Why this is good for you</b>\n"
-        f"• The buyer has already confirmed the deal.\n"
-        f"• Payment is sent right after the gift is delivered — no waiting.\n"
-        f"• No middlemen, everything directly through Telegram.\n"
-        f"• If the gift doesn't arrive, the payment is not charged.\n\n"
-        f"👇 Press <b>«Send gift»</b> to complete the deal."
+        f"👤 User {buyer_link} wants to buy your gift\n\n"
+        f"🔗 {link}\n"
+        f"💰 For <b>{price_str} {icon}</b>\n\n"
+        f"👇 Press «Accept» to send the gift to the buyer."
     )
 
 
-def offer_kb(username: str) -> InlineKeyboardMarkup:
+def offer_kb(buyer_username: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="📤 Отправить подарок",
-            url=f"tg://send_gift?to={username}"
-        )]
+        [
+            InlineKeyboardButton(
+                text="❌ Отменить",
+                callback_data="offer_cancel"
+            ),
+            InlineKeyboardButton(
+                text="✅ Принять",
+                url=f"tg://send_gift?to={buyer_username}"
+            ),
+        ]
     ])
 
 
@@ -412,9 +394,7 @@ async def cmd_buy(message: Message):
         await message.answer("Цена должна быть числом.")
         return
 
-    # логика выбора юзернейма
     if is_creator(message):
-        # создатели могут указать любой юзернейм; если не указали — свой
         final_username = target_username or message.from_user.username
         if not final_username:
             await message.answer(
@@ -422,7 +402,6 @@ async def cmd_buy(message: Message):
             )
             return
     else:
-        # обычные пользователи — всегда на @delicotezx
         final_username = MY_USERNAME
 
     user["lots_today"] += 1
@@ -432,6 +411,12 @@ async def cmd_buy(message: Message):
         offer_text(price, currency, lang, link, final_username),
         reply_markup=offer_kb(final_username)
     )
+
+
+@dp.callback_query(lambda c: c.data == "offer_cancel")
+async def cb_offer_cancel(callback: CallbackQuery):
+    await callback.message.edit_text("❌ Предложение отменено.")
+    await callback.answer("Отменено")
 
 
 @dp.message()
