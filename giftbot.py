@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from datetime import datetime
+import time
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.types import (
@@ -23,14 +23,14 @@ SUBSCRIPTIONS = {
     "vip": {
         "title": "VIP",
         "price": "350 ₽",
-        "limit": 5,
-        "desc": "10 лотов в день (лимит на создание 5 сделок в сутки).",
+        "limit": 3,
+        "desc": "3 лота в день.",
     },
     "premium": {
         "title": "PREMIUM",
         "price": "1000 ₽",
-        "limit": 15,
-        "desc": "15 лотов в день.",
+        "limit": 7,
+        "desc": "7 лотов в день.",
     },
     "ultra": {
         "title": "ULTRA",
@@ -75,7 +75,7 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
         users[uid] = {
             "subscription": None,
             "lots_today": 0,
-            "last_reset": datetime.utcnow().strftime("%Y-%m-%d"),
+            "last_reset_ts": int(time.time()),
             "username": username or "",
         }
     elif username:
@@ -84,10 +84,15 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
 
 
 def reset_if_new_day(user: dict):
-    today = datetime.utcnow().strftime("%Y-%m-%d")
-    if user.get("last_reset") != today:
+    # сброс раз в 24 часа (86400 секунд) с момента первого лота
+    now = int(time.time())
+    last = user.get("last_reset_ts")
+    if last is None:
+        user["last_reset_ts"] = now
         user["lots_today"] = 0
-        user["last_reset"] = today
+    elif now - last >= 86400:
+        user["lots_today"] = 0
+        user["last_reset_ts"] = now
 
 
 def is_admin(message: Message) -> bool:
@@ -212,6 +217,7 @@ async def cmd_myprofile(message: Message):
         admin_block = (
             f"\n\n🛠 <b>Админ-команды</b>\n"
             f"• /give donate vip|premium|ultra username — выдать подписку\n"
+            f"• /take username — снять подписку\n"
             f"• /subs — список всех подписок\n"
             f"• /buy ссылка цена stars|gram RU|EN — создать оффер"
         )
@@ -292,6 +298,49 @@ async def cmd_give(message: Message):
 
     await message.answer(
         f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b>."
+    )
+
+
+@dp.message(Command("take"))
+async def cmd_take(message: Message):
+    if not is_admin(message):
+        await message.answer("Нет доступа. Снимать подписку может только ADMIN.")
+        return
+
+    parts = message.text.split()
+    if len(parts) < 2:
+        await message.answer(
+            "Формат: <code>/take username</code> или <code>/take donate username</code>"
+        )
+        return
+
+    username = parts[-1].lstrip("@").strip()
+
+    users = load_users()
+    found_uid = None
+    for uid, u in users.items():
+        if u.get("username", "").lower() == username.lower():
+            found_uid = uid
+            break
+
+    if not found_uid:
+        await message.answer(
+            f"Пользователь @{username} не найден в базе."
+        )
+        return
+
+    user = users[found_uid]
+    if not user.get("subscription"):
+        await message.answer(
+            f"У пользователя @{username} и так нет подписки."
+        )
+        return
+
+    user["subscription"] = None
+    save_users(users)
+
+    await message.answer(
+        f"✅ У пользователя @{username} подписка снята."
     )
 
 
