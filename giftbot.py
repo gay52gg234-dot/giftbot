@@ -5,7 +5,7 @@ import time
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.types import (
-    Message, InlineKeyboardMarkup, InlineKeyboardButton
+    Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 )
 from aiogram.filters import Command
 from aiogram.enums import ParseMode
@@ -15,6 +15,8 @@ if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN не задан")
 
 MY_USERNAME = "delicotezx"
+CHANNEL_USERNAME = "teamdelicotezx"
+CHANNEL_ID = f"@{CHANNEL_USERNAME}"
 CREATOR_USERNAMES = {"listapadov", "delicotezx"}
 
 USERS_FILE = "users.json"
@@ -116,6 +118,7 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "ref_count": 0,
             "bonus_lots": 0,
             "started": False,
+            "subscribed": False,
         }
     else:
         if username:
@@ -127,6 +130,7 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
         users[uid].setdefault("ref_count", 0)
         users[uid].setdefault("bonus_lots", 0)
         users[uid].setdefault("started", False)
+        users[uid].setdefault("subscribed", False)
     return users[uid]
 
 
@@ -183,6 +187,55 @@ def can_choose_username(users: dict, message: Message) -> bool:
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
     return bool(user.get("can_choose_username"))
+
+
+# ---------- проверка подписки на канал ----------
+
+async def is_subscribed(uid: int) -> bool:
+    """Проверяет, подписан ли пользователь на канал."""
+    try:
+        member = await bot.get_chat_member(CHANNEL_ID, uid)
+        return member.status in ("member", "administrator", "creator")
+    except Exception as e:
+        print(f"Не удалось проверить подписку на канал: {e}")
+        return False
+
+
+def subscribe_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(
+            text="📢 Подписаться на канал",
+            url=f"https://t.me/{CHANNEL_USERNAME}"
+        )],
+        [InlineKeyboardButton(
+            text="✅ Я подписался",
+            callback_data="check_sub"
+        )],
+    ])
+
+
+async def require_subscription(message: Message) -> bool:
+    """Возвращает True, если доступ разрешён (подписан или создатель)."""
+    if is_creator(message):
+        return True
+    uid = message.from_user.id
+    users = load_users()
+    user = get_user(users, str(uid), message.from_user.username)
+
+    if user.get("subscribed"):
+        return True
+
+    if await is_subscribed(uid):
+        user["subscribed"] = True
+        save_users(users)
+        return True
+
+    await message.answer(
+        "📢 <b>Для продолжения подпишитесь на канал</b>\n\n"
+        f"Подпишитесь на {CHANNEL_ID}, затем нажмите «Я подписался».",
+        reply_markup=subscribe_kb()
+    )
+    return False
 
 
 # ---------- парсинг времени ----------
@@ -276,7 +329,6 @@ async def cmd_start(message: Message):
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
 
-    # обработка реферальной ссылки /start ref_<id>
     args = message.text.split(maxsplit=1)
     if len(args) == 2 and args[1].startswith("ref_"):
         ref_id = args[1][4:]
@@ -298,6 +350,9 @@ async def cmd_start(message: Message):
     user["started"] = True
     save_users(users)
 
+    if not await require_subscription(message):
+        return
+
     await message.answer(
         "Привет. Это бот для сделок с подарками.\n\n"
         "Здесь всё просто: продавец отправляет подарок покупателю, "
@@ -310,8 +365,29 @@ async def cmd_start(message: Message):
     )
 
 
+@dp.callback_query(lambda c: c.data == "check_sub")
+async def cb_check_sub(callback: CallbackQuery):
+    uid = callback.from_user.id
+    users = load_users()
+    user = get_user(users, str(uid), callback.from_user.username)
+
+    if await is_subscribed(uid):
+        user["subscribed"] = True
+        save_users(users)
+        await callback.message.edit_text(
+            "✅ Подписка подтверждена. Теперь доступ открыт.\n\n"
+            "Профиль и подписка: /myprofile"
+        )
+        await callback.answer("Готово")
+    else:
+        await callback.answer("Вы ещё не подписались на канал.", show_alert=True)
+
+
 @dp.message(Command("myprofile"))
 async def cmd_myprofile(message: Message):
+    if not await require_subscription(message):
+        return
+
     users = load_users()
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
@@ -342,7 +418,6 @@ async def cmd_myprofile(message: Message):
     if can_choose_username(users, message):
         prava_text = "\n\n🔑 Право указывать юзернейм: <b>есть</b>"
 
-    # реферальная программа
     bot_username = (await bot.get_me()).username
     ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
     ref_text = (
@@ -419,6 +494,9 @@ async def cmd_stats(message: Message):
 
 @dp.message(Command("subs"))
 async def cmd_subs(message: Message):
+    if not await require_subscription(message):
+        return
+
     users = load_users()
     if not has_admin_access(users, message):
         await message.answer("Нет доступа.")
@@ -448,6 +526,9 @@ async def cmd_subs(message: Message):
 
 @dp.message(Command("give"))
 async def cmd_give(message: Message):
+    if not await require_subscription(message):
+        return
+
     users = load_users()
     if not has_admin_access(users, message):
         await message.answer("Нет доступа. Выдавать подписку может только ADMIN.")
@@ -634,6 +715,9 @@ async def cmd_give(message: Message):
 
 @dp.message(Command("take"))
 async def cmd_take(message: Message):
+    if not await require_subscription(message):
+        return
+
     users = load_users()
     if not is_creator(message):
         await message.answer("Нет доступа. Снимать подписку могут только создатели.")
@@ -721,6 +805,9 @@ async def cmd_take(message: Message):
 
 @dp.message(Command("buy"))
 async def cmd_buy(message: Message):
+    if not await require_subscription(message):
+        return
+
     users = load_users()
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
@@ -743,7 +830,6 @@ async def cmd_buy(message: Message):
     s = SUBSCRIPTIONS[sub]
     limit = s["limit"]
 
-    # сначала бонусные офферы, потом дневной лимит
     bonus = user.get("bonus_lots", 0)
     if limit is not None and user["lots_today"] >= limit:
         if bonus > 0:
@@ -802,6 +888,9 @@ async def cmd_buy(message: Message):
 
 @dp.message()
 async def echo(message: Message):
+    if not await require_subscription(message):
+        return
+
     users = load_users()
     uid = str(message.from_user.id)
     get_user(users, uid, message.from_user.username)
