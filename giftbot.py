@@ -18,6 +18,7 @@ MY_USERNAME = "delicotezx"
 CREATOR_USERNAMES = {"listapadov", "delicotezx"}
 
 USERS_FILE = "users.json"
+STATE_FILE = "state.json"
 
 SUBSCRIPTIONS = {
     "vip": {
@@ -70,19 +71,58 @@ def save_users(users: dict):
         json.dump(users, f, ensure_ascii=False, indent=2)
 
 
+def load_state() -> dict:
+    if not os.path.exists(STATE_FILE):
+        return {}
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_state(state: dict):
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+
+
+def shift_subscriptions_on_startup(users: dict):
+    """
+    Сдвигает sub_until_ts всех временных подписок на время простоя бота.
+    Если бот не работал — время подписки не тикает.
+    """
+    state = load_state()
+    now = int(time.time())
+    last_start = state.get("last_bot_start_ts")
+    if last_start is not None:
+        downtime = now - last_start
+        if downtime > 0:
+            for uid, u in users.items():
+                until = u.get("sub_until_ts")
+                if until is not None:
+                    u["sub_until_ts"] = until + downtime
+    state["last_bot_start_ts"] = now
+    save_state(state)
+    save_users(users)
+
+
 def get_user(users: dict, uid: str, username: str | None = None) -> dict:
     if uid not in users:
         users[uid] = {
             "subscription": None,
+            "sub_until_ts": None,
             "lots_today": 0,
             "last_reset_ts": int(time.time()),
             "username": username or "",
             "can_choose_username": False,
+            "last_seen_ts": int(time.time()),
         }
     else:
         if username:
             users[uid]["username"] = username
         users[uid].setdefault("can_choose_username", False)
+        users[uid].setdefault("sub_until_ts", None)
+        users[uid].setdefault("last_seen_ts", int(time.time()))
     return users[uid]
 
 
@@ -97,6 +137,26 @@ def reset_if_new_day(user: dict):
         user["last_reset_ts"] = now
 
 
+def check_sub_expiry(user: dict):
+    """
+    Если подписка временная и время вышло — снимаем.
+    Также учитываем время, пока бот не работал (по last_seen_ts).
+    """
+    now = int(time.time())
+    last_seen = user.get("last_seen_ts")
+    if last_seen is not None and now - last_seen > 60:
+        # бот не обновлял этого юзера какое-то время — сдвигаем дедлайн
+        until = user.get("sub_until_ts")
+        if until is not None:
+            user["sub_until_ts"] = until + (now - last_seen)
+    user["last_seen_ts"] = now
+
+    until = user.get("sub_until_ts")
+    if until is not None and now >= until:
+        user["subscription"] = None
+        user["sub_until_ts"] = None
+
+
 def is_creator(message: Message) -> bool:
     if not message.from_user or not message.from_user.username:
         return False
@@ -108,6 +168,7 @@ def get_subscription(users: dict, message: Message) -> str | None:
         return "admin"
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
+    check_sub_expiry(user)
     return user.get("subscription")
 
 
@@ -123,6 +184,39 @@ def can_choose_username(users: dict, message: Message) -> bool:
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
     return bool(user.get("can_choose_username"))
+
+
+# ---------- парсинг времени ----------
+
+def parse_duration(text: str) -> int | None:
+    text = text.strip().lower()
+    if not text:
+        return None
+    unit = text[-1]
+    num_str = text[:-1]
+    try:
+        num = int(num_str)
+    except ValueError:
+        return None
+    if num <= 0:
+        return None
+    if unit == "m":
+        return num * 60
+    if unit == "h":
+        return num * 3600
+    if unit == "d":
+        return num * 86400
+    return None
+
+
+def format_duration(seconds: int) -> str:
+    if seconds % 86400 == 0:
+        return f"{seconds // 86400} дн."
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600} ч."
+    if seconds % 60 == 0:
+        return f"{seconds // 60} мин."
+    return f"{seconds} сек."
 
 
 # ---------- форматирование ----------
@@ -206,6 +300,7 @@ async def cmd_myprofile(message: Message):
     if is_creator(message):
         user["subscription"] = "admin"
 
+    check_sub_expiry(user)
     save_users(users)
 
     sub = get_subscription(users, message)
@@ -218,6 +313,10 @@ async def cmd_myprofile(message: Message):
             f"💰 Стоимость: {s['price']}\n"
             f"📦 {s['desc']}"
         )
+        until = user.get("sub_until_ts")
+        if until is not None:
+            left = max(0, until - int(time.time()))
+            sub_text += f"\n⏳ Осталось: {format_duration(left)}"
 
     prava_text = ""
     if can_choose_username(users, message):
@@ -231,8 +330,10 @@ async def cmd_myprofile(message: Message):
         )
         if is_creator(message):
             admin_block += (
-                f"• /take username — снять подписку (только создатели)\n"
+                f"• /give tempdonate username vip|premium|ultra 2h — временная подписка\n"
                 f"• /give prava username — выдать право указывать юзернейм\n"
+                f"• /take username — снять подписку (только создатели)\n"
+                f"• /take prava username — снять право (только создатели)\n"
             )
         admin_block += (
             f"• /subs — список всех подписок\n"
@@ -267,11 +368,17 @@ async def cmd_subs(message: Message):
 
     lines = []
     for uid, u in users.items():
+        check_sub_expiry(u)
         sub = u.get("subscription") or "нет"
         uname = u.get("username") or "—"
         prava = " +право" if u.get("can_choose_username") else ""
+        until = u.get("sub_until_ts")
+        if sub != "нет" and until is not None:
+            left = max(0, until - int(time.time()))
+            sub += f" ({format_duration(left)})"
         lines.append(f"@{uname} — {sub}{prava}")
 
+    save_users(users)
     await message.answer(
         "📋 <b>Подписки пользователей</b>\n\n" + "\n".join(lines)
     )
@@ -284,19 +391,19 @@ async def cmd_give(message: Message):
         await message.answer("Нет доступа. Выдавать подписку может только ADMIN.")
         return
 
-    parts = message.text.split(maxsplit=3)
+    parts = message.text.split(maxsplit=4)
 
     if len(parts) < 3:
         await message.answer(
             "Формат:\n"
             "<code>/give donate vip|premium|ultra|admin username</code>\n"
+            "<code>/give tempdonate username vip|premium|ultra 2h</code>\n"
             "<code>/give prava username</code>"
         )
         return
 
     action = parts[1].lower()
 
-    # /give prava username — только создатели
     if action == "prava":
         if not is_creator(message):
             await message.answer("Нет доступа. Выдавать право могут только создатели.")
@@ -329,7 +436,6 @@ async def cmd_give(message: Message):
             f"✅ Пользователю @{username} выдано право указывать юзернейм."
         )
 
-        # уведомление пользователю
         try:
             await bot.send_message(
                 int(found_uid),
@@ -340,11 +446,74 @@ async def cmd_give(message: Message):
             pass
         return
 
-    # /give donate ...
+    if action == "tempdonate":
+        if not is_creator(message):
+            await message.answer("Нет доступа. Временные подписки могут выдавать только создатели.")
+            return
+
+        if len(parts) < 5:
+            await message.answer(
+                "Формат: <code>/give tempdonate username vip|premium|ultra 2h</code>\n"
+                "Единицы: m — минуты, h — часы, d — сутки"
+            )
+            return
+
+        username = parts[2].lstrip("@").strip()
+        sub = parts[3].lower()
+        duration_str = parts[4]
+
+        if sub not in ("vip", "premium", "ultra", "admin"):
+            await message.answer("Подписка должна быть: vip, premium, ultra или admin.")
+            return
+
+        seconds = parse_duration(duration_str)
+        if not seconds:
+            await message.answer(
+                "Неверный формат времени. Пример: 30m, 2h, 3d"
+            )
+            return
+
+        found_uid = None
+        for uid, u in users.items():
+            if u.get("username", "").lower() == username.lower():
+                found_uid = uid
+                break
+
+        if not found_uid:
+            await message.answer(
+                f"Пользователь @{username} не найден в базе. "
+                f"Он должен сначала написать боту /start или /myprofile."
+            )
+            return
+
+        user = users[found_uid]
+        user["subscription"] = sub
+        user["sub_until_ts"] = int(time.time()) + seconds
+        save_users(users)
+
+        s = SUBSCRIPTIONS[sub]
+        await message.answer(
+            f"✅ Пользователю @{username} выдана временная подписка "
+            f"<b>{s['title']}</b> на {format_duration(seconds)}."
+        )
+
+        try:
+            await bot.send_message(
+                int(found_uid),
+                f"✅ Вам выдан <b>{s['title']}</b> на {format_duration(seconds)}!\n\n"
+                f"💰 Стоимость: {s['price']}\n"
+                f"📦 {s['desc']}\n\n"
+                f"Проверить профиль: /myprofile"
+            )
+        except Exception:
+            pass
+        return
+
     if action != "donate" or len(parts) < 4:
         await message.answer(
             "Формат:\n"
             "<code>/give donate vip|premium|ultra|admin username</code>\n"
+            "<code>/give tempdonate username vip|premium|ultra 2h</code>\n"
             "<code>/give prava username</code>"
         )
         return
@@ -371,18 +540,18 @@ async def cmd_give(message: Message):
 
     user = users[found_uid]
     user["subscription"] = sub
+    user["sub_until_ts"] = None
     save_users(users)
 
     await message.answer(
-        f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b>."
+        f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b> навсегда."
     )
 
-    # уведомление пользователю
     try:
         s = SUBSCRIPTIONS[sub]
         await bot.send_message(
             int(found_uid),
-            f"✅ Вам выдана подписка <b>{s['title']}</b>!\n\n"
+            f"✅ Вам выдана подписка <b>{s['title']}</b> навсегда!\n\n"
             f"💰 Стоимость: {s['price']}\n"
             f"📦 {s['desc']}\n\n"
             f"Проверить профиль: /myprofile"
@@ -399,8 +568,44 @@ async def cmd_take(message: Message):
         return
 
     parts = message.text.split()
+
+    if len(parts) >= 3 and parts[1].lower() == "prava":
+        username = parts[2].lstrip("@").strip()
+
+        found_uid = None
+        for uid, u in users.items():
+            if u.get("username", "").lower() == username.lower():
+                found_uid = uid
+                break
+
+        if not found_uid:
+            await message.answer(f"Пользователь @{username} не найден в базе.")
+            return
+
+        user = users[found_uid]
+        if not user.get("can_choose_username"):
+            await message.answer(f"У пользователя @{username} и так нет этого права.")
+            return
+
+        user["can_choose_username"] = False
+        save_users(users)
+
+        await message.answer(f"✅ У пользователя @{username} снято право указывать юзернейм.")
+
+        try:
+            await bot.send_message(
+                int(found_uid),
+                "⚠️ У вас снято право указывать юзернейм в /buy.\n\n"
+                "Теперь офферы будут вести на @delicotezx."
+            )
+        except Exception:
+            pass
+        return
+
     if len(parts) < 2:
-        await message.answer("Формат: <code>/take username</code>")
+        await message.answer(
+            "Формат:\n<code>/take username</code>\n<code>/take prava username</code>"
+        )
         return
 
     username = parts[-1].lstrip("@").strip()
@@ -427,11 +632,11 @@ async def cmd_take(message: Message):
         return
 
     user["subscription"] = None
+    user["sub_until_ts"] = None
     save_users(users)
 
     await message.answer(f"✅ У пользователя @{username} подписка снята.")
 
-    # уведомление пользователю
     try:
         await bot.send_message(
             int(found_uid),
@@ -452,6 +657,7 @@ async def cmd_buy(message: Message):
     if is_creator(message):
         user["subscription"] = "admin"
 
+    check_sub_expiry(user)
     save_users(users)
 
     sub = get_subscription(users, message)
@@ -495,7 +701,6 @@ async def cmd_buy(message: Message):
         await message.answer("Цена должна быть числом.")
         return
 
-    # логика выбора юзернейма
     if can_choose_username(users, message):
         final_username = target_username or message.from_user.username
         if not final_username:
@@ -529,6 +734,10 @@ async def echo(message: Message):
 
 
 async def main():
+    # при запуске сдвигаем временные подписки на время простоя
+    users = load_users()
+    shift_subscriptions_on_startup(users)
+
     while True:
         try:
             await dp.start_polling(bot)
