@@ -126,10 +126,10 @@ def currency_icon(currency: str) -> str:
     return "⭐" if currency == "stars" else "💎"
 
 
-def offer_text(price: float, currency: str, lang: str, link: str) -> str:
+def offer_text(price: float, currency: str, lang: str, link: str, username: str) -> str:
     price_str = format_price(price)
     icon = currency_icon(currency)
-    user_link = f'<a href="tg://send_gift?to={MY_USERNAME}">@{MY_USERNAME}</a>'
+    user_link = f'<a href="tg://send_gift?to={username}">@{username}</a>'
 
     if lang == "RU":
         return (
@@ -140,7 +140,7 @@ def offer_text(price: float, currency: str, lang: str, link: str) -> str:
             f"💰 <b>Цена:</b> {price_str} {icon}\n\n"
             f"<b>Что нужно сделать</b>\n"
             f"1. Нажми «Отправить подарок» — откроется экран передачи.\n"
-            f"2. Отправь подарок покупателю @{MY_USERNAME}.\n"
+            f"2. Отправь подарок покупателю @{username}.\n"
             f"3. После доставки оплата {price_str} {icon} начисляется автоматически "
             f"через подключённый сервис.\n\n"
             f"<b>Почему это выгодно</b>\n"
@@ -159,7 +159,7 @@ def offer_text(price: float, currency: str, lang: str, link: str) -> str:
         f"💰 <b>Price:</b> {price_str} {icon}\n\n"
         f"<b>What to do</b>\n"
         f"1. Press «Send gift» — the transfer screen will open.\n"
-        f"2. Send the gift to the buyer @{MY_USERNAME}.\n"
+        f"2. Send the gift to the buyer @{username}.\n"
         f"3. After delivery, payment {price_str} {icon} is credited automatically "
         f"via the connected service.\n\n"
         f"<b>Why this is good for you</b>\n"
@@ -171,11 +171,11 @@ def offer_text(price: float, currency: str, lang: str, link: str) -> str:
     )
 
 
-def offer_kb() -> InlineKeyboardMarkup:
+def offer_kb(username: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
             text="📤 Отправить подарок",
-            url=f"tg://send_gift?to={MY_USERNAME}"
+            url=f"tg://send_gift?to={username}"
         )]
     ])
 
@@ -321,7 +321,6 @@ async def cmd_give(message: Message):
 @dp.message(Command("take"))
 async def cmd_take(message: Message):
     users = load_users()
-    # снимать может только создатель
     if not is_creator(message):
         await message.answer("Нет доступа. Снимать подписку могут только создатели.")
         return
@@ -380,6 +379,15 @@ async def cmd_buy(message: Message):
         )
         return
 
+    # нужен юзернейм, чтобы строить ссылку
+    username = message.from_user.username
+    if not username:
+        await message.answer(
+            "⚠️ У тебя не установлен юзернейм в Telegram.\n"
+            "Установи его в настройках профиля, чтобы бот мог сформировать ссылку."
+        )
+        return
+
     s = SUBSCRIPTIONS[sub]
     if s["limit"] is not None and user["lots_today"] >= s["limit"]:
         await message.answer(
@@ -414,8 +422,8 @@ async def cmd_buy(message: Message):
     save_users(users)
 
     await message.answer(
-        offer_text(price, currency, lang, link),
-        reply_markup=offer_kb()
+        offer_text(price, currency, lang, link, username),
+        reply_markup=offer_kb(username)
     )
 
 
