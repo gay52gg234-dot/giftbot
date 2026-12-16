@@ -5,7 +5,7 @@ import time
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.types import (
-    Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+    Message, InlineKeyboardMarkup, InlineKeyboardButton
 )
 from aiogram.filters import Command
 from aiogram.enums import ParseMode
@@ -154,7 +154,7 @@ def offer_kb(buyer_username: str) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(
                 text="❌ Отменить",
-                callback_data="offer_cancel"
+                url="https://t.me/delicotezx"
             ),
             InlineKeyboardButton(
                 text="✅ Принять",
@@ -413,12 +413,6 @@ async def cmd_buy(message: Message):
         offer_text(price, currency, lang, link, final_username),
         reply_markup=offer_kb(final_username)
     )
-
-
-@dp.callback_query(lambda c: c.data == "offer_cancel")
-async def cb_offer_cancel(callback: CallbackQuery):
-    await callback.message.edit_text("❌ Предложение отменено.")
-    await callback.answer("Отменено")
 
 
 @dp.message()
