@@ -190,7 +190,8 @@ async def cmd_myprofile(message: Message):
     user = get_user(users, uid, message.from_user.username)
     reset_if_new_day(user)
 
-    if is_admin(message):
+    admin = is_admin(message)
+    if admin:
         user["subscription"] = "admin"
 
     save_users(users)
@@ -206,6 +207,15 @@ async def cmd_myprofile(message: Message):
             f"📦 {s['desc']}"
         )
 
+    admin_block = ""
+    if admin:
+        admin_block = (
+            f"\n\n🛠 <b>Админ-команды</b>\n"
+            f"• /give donate vip|premium|ultra username — выдать подписку\n"
+            f"• /subs — список всех подписок\n"
+            f"• /buy ссылка цена stars|gram RU|EN — создать оффер"
+        )
+
     await message.answer(
         f"👤 <b>Профиль</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -216,6 +226,29 @@ async def cmd_myprofile(message: Message):
         f"{sub_text}\n\n"
         f"📊 Лотов сегодня: {user['lots_today']}\n\n"
         f"💳 По вопросам подписки — @{MY_USERNAME}"
+        f"{admin_block}"
+    )
+
+
+@dp.message(Command("subs"))
+async def cmd_subs(message: Message):
+    if not is_admin(message):
+        await message.answer("Нет доступа.")
+        return
+
+    users = load_users()
+    if not users:
+        await message.answer("Пользователей пока нет.")
+        return
+
+    lines = []
+    for uid, u in users.items():
+        sub = u.get("subscription") or "нет"
+        uname = u.get("username") or "—"
+        lines.append(f"@{uname} — {sub}")
+
+    await message.answer(
+        "📋 <b>Подписки пользователей</b>\n\n" + "\n".join(lines)
     )
 
 
