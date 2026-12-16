@@ -77,9 +77,12 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "lots_today": 0,
             "last_reset_ts": int(time.time()),
             "username": username or "",
+            "can_choose_username": False,
         }
-    elif username:
-        users[uid]["username"] = username
+    else:
+        if username:
+            users[uid]["username"] = username
+        users[uid].setdefault("can_choose_username", False)
     return users[uid]
 
 
@@ -112,6 +115,14 @@ def has_admin_access(users: dict, message: Message) -> bool:
     if is_creator(message):
         return True
     return get_subscription(users, message) == "admin"
+
+
+def can_choose_username(users: dict, message: Message) -> bool:
+    if is_creator(message):
+        return True
+    uid = str(message.from_user.id)
+    user = get_user(users, uid, message.from_user.username)
+    return bool(user.get("can_choose_username"))
 
 
 # ---------- форматирование ----------
@@ -208,6 +219,10 @@ async def cmd_myprofile(message: Message):
             f"📦 {s['desc']}"
         )
 
+    prava_text = ""
+    if can_choose_username(users, message):
+        prava_text = "\n\n🔑 Право указывать юзернейм: <b>есть</b>"
+
     admin_block = ""
     if has_admin_access(users, message):
         admin_block = (
@@ -217,6 +232,7 @@ async def cmd_myprofile(message: Message):
         if is_creator(message):
             admin_block += (
                 f"• /take username — снять подписку (только создатели)\n"
+                f"• /give prava username — выдать право указывать юзернейм\n"
             )
         admin_block += (
             f"• /subs — список всех подписок\n"
@@ -230,7 +246,8 @@ async def cmd_myprofile(message: Message):
         f"Имя: {message.from_user.full_name}\n"
         f"Юзернейм: @{message.from_user.username or '—'}\n\n"
         f"📋 <b>Подписка</b>\n"
-        f"{sub_text}\n\n"
+        f"{sub_text}"
+        f"{prava_text}\n\n"
         f"📊 Лотов сегодня: {user['lots_today']}\n\n"
         f"💳 По вопросам подписки — @{MY_USERNAME}"
         f"{admin_block}"
@@ -252,7 +269,8 @@ async def cmd_subs(message: Message):
     for uid, u in users.items():
         sub = u.get("subscription") or "нет"
         uname = u.get("username") or "—"
-        lines.append(f"@{uname} — {sub}")
+        prava = " +право" if u.get("can_choose_username") else ""
+        lines.append(f"@{uname} — {sub}{prava}")
 
     await message.answer(
         "📋 <b>Подписки пользователей</b>\n\n" + "\n".join(lines)
@@ -267,9 +285,67 @@ async def cmd_give(message: Message):
         return
 
     parts = message.text.split(maxsplit=3)
-    if len(parts) < 4 or parts[1].lower() != "donate":
+
+    if len(parts) < 3:
         await message.answer(
-            "Формат: <code>/give donate vip|premium|ultra|admin username</code>"
+            "Формат:\n"
+            "<code>/give donate vip|premium|ultra|admin username</code>\n"
+            "<code>/give prava username</code>"
+        )
+        return
+
+    action = parts[1].lower()
+
+    # /give prava username — только создатели
+    if action == "prava":
+        if not is_creator(message):
+            await message.answer("Нет доступа. Выдавать право могут только создатели.")
+            return
+
+        if len(parts) < 3:
+            await message.answer("Формат: <code>/give prava username</code>")
+            return
+
+        username = parts[2].lstrip("@").strip()
+
+        found_uid = None
+        for uid, u in users.items():
+            if u.get("username", "").lower() == username.lower():
+                found_uid = uid
+                break
+
+        if not found_uid:
+            await message.answer(
+                f"Пользователь @{username} не найден в базе. "
+                f"Он должен сначала написать боту /start или /myprofile."
+            )
+            return
+
+        user = users[found_uid]
+        user["can_choose_username"] = True
+        save_users(users)
+
+        await message.answer(
+            f"✅ Пользователю @{username} выдано право указывать юзернейм."
+        )
+
+        # уведомление пользователю
+        try:
+            await bot.send_message(
+                int(found_uid),
+                "🔑 Вам выдано право указывать юзернейм в /buy.\n\n"
+                "Теперь вы можете создавать офферы на любой юзернейм."
+            )
+        except Exception:
+            pass
+        return
+
+    # /give donate ...
+    if action != "donate" or len(parts) < 4:
+        await message.answer(
+            "Формат:\n"
+            "<code>/give donate vip|premium|ultra|admin username</code>\n"
+            "<code>/give prava username</code>"
         )
         return
 
@@ -300,6 +376,19 @@ async def cmd_give(message: Message):
     await message.answer(
         f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b>."
     )
+
+    # уведомление пользователю
+    try:
+        s = SUBSCRIPTIONS[sub]
+        await bot.send_message(
+            int(found_uid),
+            f"✅ Вам выдана подписка <b>{s['title']}</b>!\n\n"
+            f"💰 Стоимость: {s['price']}\n"
+            f"📦 {s['desc']}\n\n"
+            f"Проверить профиль: /myprofile"
+        )
+    except Exception:
+        pass
 
 
 @dp.message(Command("take"))
@@ -341,6 +430,16 @@ async def cmd_take(message: Message):
     save_users(users)
 
     await message.answer(f"✅ У пользователя @{username} подписка снята.")
+
+    # уведомление пользователю
+    try:
+        await bot.send_message(
+            int(found_uid),
+            "⚠️ Ваша подписка была снята.\n\n"
+            "По вопросам подписки — @delicotezx"
+        )
+    except Exception:
+        pass
 
 
 @dp.message(Command("buy"))
@@ -396,7 +495,8 @@ async def cmd_buy(message: Message):
         await message.answer("Цена должна быть числом.")
         return
 
-    if is_creator(message):
+    # логика выбора юзернейма
+    if can_choose_username(users, message):
         final_username = target_username or message.from_user.username
         if not final_username:
             await message.answer(
