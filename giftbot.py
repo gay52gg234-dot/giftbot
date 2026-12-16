@@ -1,5 +1,7 @@
 import asyncio
+import json
 import os
+from datetime import datetime
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.types import (
@@ -8,11 +10,41 @@ from aiogram.types import (
 from aiogram.filters import Command
 from aiogram.enums import ParseMode
 
-BOT_TOKEN = "9272043830:AAFQXFSVWWU6IAZdavsRDrv_B7840UcDU2I"
-MY_USERNAME = "delicotezx"
-
+BOT_TOKEN = os.getenv("9272043830:AAFQXFSVWWU6IAZdavsRDrv_B7840UcDU2I")
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN не задан")
+
+MY_USERNAME = "delicotezx"
+ADMIN_USERNAMES = {"listapadov", "delicotezx"}
+
+USERS_FILE = "users.json"
+
+SUBSCRIPTIONS = {
+    "vip": {
+        "title": "VIP",
+        "price": "350 ₽",
+        "limit": 5,
+        "desc": "10 лотов в день (лимит на создание 5 сделок в сутки).",
+    },
+    "premium": {
+        "title": "PREMIUM",
+        "price": "1000 ₽",
+        "limit": 15,
+        "desc": "15 лотов в день.",
+    },
+    "ultra": {
+        "title": "ULTRA",
+        "price": "3000 ₽",
+        "limit": None,
+        "desc": "Безлимитное количество лотов.",
+    },
+    "admin": {
+        "title": "ADMIN",
+        "price": "10 000 ₽",
+        "limit": None,
+        "desc": "Полный безлимит запросов и доступ к выдаче доната.",
+    },
+}
 
 bot = Bot(
     token=BOT_TOKEN,
@@ -20,6 +52,51 @@ bot = Bot(
 )
 dp = Dispatcher()
 
+
+# ---------- хранилище ----------
+
+def load_users() -> dict:
+    if not os.path.exists(USERS_FILE):
+        return {}
+    try:
+        with open(USERS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_users(users: dict):
+    with open(USERS_FILE, "w", encoding="utf-8") as f:
+        json.dump(users, f, ensure_ascii=False, indent=2)
+
+
+def get_user(users: dict, uid: str, username: str | None = None) -> dict:
+    if uid not in users:
+        users[uid] = {
+            "subscription": None,
+            "lots_today": 0,
+            "last_reset": datetime.utcnow().strftime("%Y-%m-%d"),
+            "username": username or "",
+        }
+    elif username:
+        users[uid]["username"] = username
+    return users[uid]
+
+
+def reset_if_new_day(user: dict):
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    if user.get("last_reset") != today:
+        user["lots_today"] = 0
+        user["last_reset"] = today
+
+
+def is_admin(message: Message) -> bool:
+    if not message.from_user or not message.from_user.username:
+        return False
+    return message.from_user.username.lower() in ADMIN_USERNAMES
+
+
+# ---------- форматирование ----------
 
 def format_price(price: float) -> str:
     if price.is_integer():
@@ -85,8 +162,15 @@ def offer_kb() -> InlineKeyboardMarkup:
     ])
 
 
+# ---------- команды ----------
+
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
+    users = load_users()
+    uid = str(message.from_user.id)
+    get_user(users, uid, message.from_user.username)
+    save_users(users)
+
     await message.answer(
         "Привет. Это бот для сделок с подарками.\n\n"
         "Здесь всё просто: продавец отправляет подарок покупателю, "
@@ -94,13 +178,118 @@ async def cmd_start(message: Message):
         "через подключённый сервис.\n\n"
         "Бот не хранит подарки и не вмешивается в передачу — "
         "только помогает оформить сделку.\n\n"
-        "Если тебе пришло предложение — открой его и нажми кнопку. "
+        "Профиль и подписка: /myprofile\n"
         "Если что-то пошло не так — напиши покупателю."
+    )
+
+
+@dp.message(Command("myprofile"))
+async def cmd_myprofile(message: Message):
+    users = load_users()
+    uid = str(message.from_user.id)
+    user = get_user(users, uid, message.from_user.username)
+    reset_if_new_day(user)
+
+    if is_admin(message):
+        user["subscription"] = "admin"
+
+    save_users(users)
+
+    sub = user.get("subscription")
+    if not sub:
+        sub_text = "❌ У вас нет подписки."
+    else:
+        s = SUBSCRIPTIONS[sub]
+        sub_text = (
+            f"✅ <b>{s['title']}</b>\n"
+            f"💰 Стоимость: {s['price']}\n"
+            f"📦 {s['desc']}"
+        )
+
+    await message.answer(
+        f"👤 <b>Профиль</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"ID: <code>{uid}</code>\n"
+        f"Имя: {message.from_user.full_name}\n"
+        f"Юзернейм: @{message.from_user.username or '—'}\n\n"
+        f"📋 <b>Подписка</b>\n"
+        f"{sub_text}\n\n"
+        f"📊 Лотов сегодня: {user['lots_today']}\n\n"
+        f"💳 По вопросам подписки — @{MY_USERNAME}"
+    )
+
+
+@dp.message(Command("give"))
+async def cmd_give(message: Message):
+    if not is_admin(message):
+        await message.answer("Нет доступа. Выдавать донат может только ADMIN.")
+        return
+
+    parts = message.text.split(maxsplit=3)
+    if len(parts) < 4 or parts[1].lower() != "donate":
+        await message.answer(
+            "Формат: <code>/give donate vip|premium|ultra username</code>"
+        )
+        return
+
+    sub = parts[2].lower()
+    username = parts[3].lstrip("@").strip()
+
+    if sub not in ("vip", "premium", "ultra"):
+        await message.answer("Подписка должна быть: vip, premium или ultra.")
+        return
+
+    users = load_users()
+    found_uid = None
+    for uid, u in users.items():
+        if u.get("username", "").lower() == username.lower():
+            found_uid = uid
+            break
+
+    if not found_uid:
+        await message.answer(
+            f"Пользователь @{username} не найден в базе. "
+            f"Он должен сначала написать боту /start или /myprofile."
+        )
+        return
+
+    user = users[found_uid]
+    user["subscription"] = sub
+    save_users(users)
+
+    await message.answer(
+        f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b>."
     )
 
 
 @dp.message(Command("buy"))
 async def cmd_buy(message: Message):
+    users = load_users()
+    uid = str(message.from_user.id)
+    user = get_user(users, uid, message.from_user.username)
+    reset_if_new_day(user)
+
+    if is_admin(message):
+        user["subscription"] = "admin"
+
+    save_users(users)
+
+    sub = user.get("subscription")
+    if not sub:
+        await message.answer(
+            "❌ У вас нет подписки.\n\n"
+            f"По вопросам подписки — @{MY_USERNAME}"
+        )
+        return
+
+    s = SUBSCRIPTIONS[sub]
+    if s["limit"] is not None and user["lots_today"] >= s["limit"]:
+        await message.answer(
+            f"⚠️ Лимит лотов на сегодня исчерпан ({s['limit']} в день).\n\n"
+            f"Хочешь больше — оформи подписку выше или подожди до завтра."
+        )
+        return
+
     parts = message.text.split(maxsplit=4)
     if len(parts) < 5:
         await message.answer(
@@ -123,6 +312,9 @@ async def cmd_buy(message: Message):
         await message.answer("Цена должна быть числом.")
         return
 
+    user["lots_today"] += 1
+    save_users(users)
+
     await message.answer(
         offer_text(price, currency, lang, link),
         reply_markup=offer_kb()
@@ -131,14 +323,24 @@ async def cmd_buy(message: Message):
 
 @dp.message()
 async def echo(message: Message):
+    users = load_users()
+    uid = str(message.from_user.id)
+    get_user(users, uid, message.from_user.username)
+    save_users(users)
+
     await message.answer(
         "Я бот для сделок. Если у тебя есть предложение — открой его и нажми кнопку.\n"
-        "Если что-то пошло не так — напиши покупателю."
+        "Профиль: /myprofile"
     )
 
 
 async def main():
-    await dp.start_polling(bot)
+    while True:
+        try:
+            await dp.start_polling(bot)
+        except Exception as e:
+            print(f"Ошибка запуска: {e}. Ждём 6 часов...")
+            await asyncio.sleep(6 * 60 * 60)
 
 
 if __name__ == "__main__":
