@@ -87,10 +87,6 @@ def save_state(state: dict):
 
 
 def shift_subscriptions_on_startup(users: dict):
-    """
-    Сдвигает sub_until_ts всех временных подписок на время простоя бота.
-    Если бот не работал — время подписки не тикает.
-    """
     state = load_state()
     now = int(time.time())
     last_start = state.get("last_bot_start_ts")
@@ -116,6 +112,10 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "username": username or "",
             "can_choose_username": False,
             "last_seen_ts": int(time.time()),
+            "referred_by": None,
+            "ref_count": 0,
+            "bonus_lots": 0,
+            "started": False,
         }
     else:
         if username:
@@ -123,6 +123,10 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
         users[uid].setdefault("can_choose_username", False)
         users[uid].setdefault("sub_until_ts", None)
         users[uid].setdefault("last_seen_ts", int(time.time()))
+        users[uid].setdefault("referred_by", None)
+        users[uid].setdefault("ref_count", 0)
+        users[uid].setdefault("bonus_lots", 0)
+        users[uid].setdefault("started", False)
     return users[uid]
 
 
@@ -138,14 +142,9 @@ def reset_if_new_day(user: dict):
 
 
 def check_sub_expiry(user: dict):
-    """
-    Если подписка временная и время вышло — снимаем.
-    Также учитываем время, пока бот не работал (по last_seen_ts).
-    """
     now = int(time.time())
     last_seen = user.get("last_seen_ts")
     if last_seen is not None and now - last_seen > 60:
-        # бот не обновлял этого юзера какое-то время — сдвигаем дедлайн
         until = user.get("sub_until_ts")
         if until is not None:
             user["sub_until_ts"] = until + (now - last_seen)
@@ -275,7 +274,28 @@ def offer_kb(buyer_username: str) -> InlineKeyboardMarkup:
 async def cmd_start(message: Message):
     users = load_users()
     uid = str(message.from_user.id)
-    get_user(users, uid, message.from_user.username)
+    user = get_user(users, uid, message.from_user.username)
+
+    # обработка реферальной ссылки /start ref_<id>
+    args = message.text.split(maxsplit=1)
+    if len(args) == 2 and args[1].startswith("ref_"):
+        ref_id = args[1][4:]
+        if ref_id != uid and ref_id in users:
+            if user.get("referred_by") is None:
+                user["referred_by"] = ref_id
+                ref_user = users[ref_id]
+                ref_user["ref_count"] = ref_user.get("ref_count", 0) + 1
+                if ref_user["ref_count"] % 2 == 0:
+                    ref_user["bonus_lots"] = ref_user.get("bonus_lots", 0) + 1
+                    try:
+                        await bot.send_message(
+                            int(ref_id),
+                            "🎁 По вашей ссылке зашли 2 друга — вам начислен <b>1 бонусный оффер</b>!"
+                        )
+                    except Exception:
+                        pass
+
+    user["started"] = True
     save_users(users)
 
     await message.answer(
@@ -322,6 +342,17 @@ async def cmd_myprofile(message: Message):
     if can_choose_username(users, message):
         prava_text = "\n\n🔑 Право указывать юзернейм: <b>есть</b>"
 
+    # реферальная программа
+    bot_username = (await bot.get_me()).username
+    ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
+    ref_text = (
+        f"\n\n🎁 <b>Реферальная программа</b>\n"
+        f"За каждые 2 друга — 1 бесплатный оффер.\n"
+        f"Приглашено: <b>{user.get('ref_count', 0)}</b>\n"
+        f"Бонусных офферов: <b>{user.get('bonus_lots', 0)}</b>\n"
+        f"Ссылка: {ref_link}"
+    )
+
     admin_block = ""
     if has_admin_access(users, message):
         admin_block = (
@@ -334,6 +365,7 @@ async def cmd_myprofile(message: Message):
                 f"• /give prava username — выдать право указывать юзернейм\n"
                 f"• /take username — снять подписку (только создатели)\n"
                 f"• /take prava username — снять право (только создатели)\n"
+                f"• /stats — количество пользователей (только создатели)\n"
             )
         admin_block += (
             f"• /subs — список всех подписок\n"
@@ -348,10 +380,40 @@ async def cmd_myprofile(message: Message):
         f"Юзернейм: @{message.from_user.username or '—'}\n\n"
         f"📋 <b>Подписка</b>\n"
         f"{sub_text}"
-        f"{prava_text}\n\n"
+        f"{prava_text}"
+        f"{ref_text}\n\n"
         f"📊 Лотов сегодня: {user['lots_today']}\n\n"
         f"💳 По вопросам подписки — @{MY_USERNAME}"
         f"{admin_block}"
+    )
+
+
+@dp.message(Command("stats"))
+async def cmd_stats(message: Message):
+    if not is_creator(message):
+        await message.answer("Нет доступа.")
+        return
+
+    users = load_users()
+    total = len(users)
+    started = sum(1 for u in users.values() if u.get("started"))
+    active_subs = sum(1 for u in users.values() if u.get("subscription"))
+
+    lines = [
+        f"👥 Всего в базе: <b>{total}</b>",
+        f"✅ Нажали /start: <b>{started}</b>",
+        f"💳 С подпиской: <b>{active_subs}</b>",
+        "",
+        "👤 Пользователи:",
+    ]
+    for uid, u in users.items():
+        uname = u.get("username") or "—"
+        sub = u.get("subscription") or "нет"
+        st = "✅" if u.get("started") else "—"
+        lines.append(f"{st} @{uname} — {sub}")
+
+    await message.answer(
+        "📊 <b>Статистика</b>\n\n" + "\n".join(lines)
     )
 
 
@@ -451,25 +513,35 @@ async def cmd_give(message: Message):
             await message.answer("Нет доступа. Временные подписки могут выдавать только создатели.")
             return
 
-        if len(parts) < 5:
+        args = parts[2:]
+        if len(args) < 3:
             await message.answer(
                 "Формат: <code>/give tempdonate username vip|premium|ultra 2h</code>\n"
-                "Единицы: m — минуты, h — часы, d — сутки"
+                "Можно в любом порядке: username, подписка, время."
             )
             return
 
-        username = parts[2].lstrip("@").strip()
-        sub = parts[3].lower()
-        duration_str = parts[4]
+        username = None
+        sub = None
+        seconds = None
 
-        if sub not in ("vip", "premium", "ultra", "admin"):
-            await message.answer("Подписка должна быть: vip, premium, ultra или admin.")
-            return
+        for a in args:
+            low = a.lower().lstrip("@")
+            if low in ("vip", "premium", "ultra", "admin") and sub is None:
+                sub = low
+                continue
+            parsed = parse_duration(a)
+            if parsed is not None and seconds is None:
+                seconds = parsed
+                continue
+            if username is None:
+                username = a.lstrip("@").strip()
 
-        seconds = parse_duration(duration_str)
-        if not seconds:
+        if not username or not sub or not seconds:
             await message.answer(
-                "Неверный формат времени. Пример: 30m, 2h, 3d"
+                "Не удалось разобрать команду.\n"
+                "Формат: <code>/give tempdonate username vip|premium|ultra 2h</code>\n"
+                "Единицы: m — минуты, h — часы, d — сутки"
             )
             return
 
@@ -669,12 +741,23 @@ async def cmd_buy(message: Message):
         return
 
     s = SUBSCRIPTIONS[sub]
-    if s["limit"] is not None and user["lots_today"] >= s["limit"]:
-        await message.answer(
-            f"⚠️ Лимит лотов на сегодня исчерпан ({s['limit']} в день).\n\n"
-            f"Хочешь больше — оформи подписку выше или подожди до завтра."
-        )
-        return
+    limit = s["limit"]
+
+    # сначала бонусные офферы, потом дневной лимит
+    bonus = user.get("bonus_lots", 0)
+    if limit is not None and user["lots_today"] >= limit:
+        if bonus > 0:
+            user["bonus_lots"] = bonus - 1
+            save_users(users)
+        else:
+            await message.answer(
+                f"⚠️ Лимит лотов на сегодня исчерпан ({limit} в день).\n\n"
+                f"Хочешь больше — оформи подписку выше, пригласи друзей (реф. программа) или подожди до завтра."
+            )
+            return
+    else:
+        user["lots_today"] = user.get("lots_today", 0) + 1
+        save_users(users)
 
     parts = message.text.split(maxsplit=5)
 
@@ -711,9 +794,6 @@ async def cmd_buy(message: Message):
     else:
         final_username = MY_USERNAME
 
-    user["lots_today"] += 1
-    save_users(users)
-
     await message.answer(
         offer_text(price, currency, lang, link, final_username),
         reply_markup=offer_kb(final_username)
@@ -734,7 +814,6 @@ async def echo(message: Message):
 
 
 async def main():
-    # при запуске сдвигаем временные подписки на время простоя
     users = load_users()
     shift_subscriptions_on_startup(users)
 
