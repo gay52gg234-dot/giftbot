@@ -18,6 +18,7 @@ MY_USERNAME = "delicotezx"
 CHANNEL_USERNAME = "teamdelicotezx"
 CHANNEL_ID = f"@{CHANNEL_USERNAME}"
 CREATOR_USERNAMES = {"listapadov", "delicotezx"}
+SKIP_SUB_USERNAMES = {"listapadov", "delicotezx", "psusc"}
 
 USERS_FILE = "users.json"
 STATE_FILE = "state.json"
@@ -192,7 +193,6 @@ def can_choose_username(users: dict, message: Message) -> bool:
 # ---------- проверка подписки на канал ----------
 
 async def is_subscribed(uid: int) -> bool:
-    """Проверяет, подписан ли пользователь на канал."""
     try:
         member = await bot.get_chat_member(CHANNEL_ID, uid)
         return member.status in ("member", "administrator", "creator")
@@ -215,9 +215,13 @@ def subscribe_kb() -> InlineKeyboardMarkup:
 
 
 async def require_subscription(message: Message) -> bool:
-    """Возвращает True, если доступ разрешён (подписан или создатель)."""
+    if message.from_user and message.from_user.username:
+        if message.from_user.username.lower() in SKIP_SUB_USERNAMES:
+            return True
+
     if is_creator(message):
         return True
+
     uid = message.from_user.id
     users = load_users()
     user = get_user(users, str(uid), message.from_user.username)
@@ -225,10 +229,14 @@ async def require_subscription(message: Message) -> bool:
     if user.get("subscribed"):
         return True
 
-    if await is_subscribed(uid):
-        user["subscribed"] = True
-        save_users(users)
-        return True
+    try:
+        member = await bot.get_chat_member(CHANNEL_ID, uid)
+        if member.status in ("member", "administrator", "creator"):
+            user["subscribed"] = True
+            save_users(users)
+            return True
+    except Exception as e:
+        print(f"Не удалось проверить подписку: {e}")
 
     await message.answer(
         "📢 <b>Для продолжения подпишитесь на канал</b>\n\n"
@@ -368,19 +376,33 @@ async def cmd_start(message: Message):
 @dp.callback_query(lambda c: c.data == "check_sub")
 async def cb_check_sub(callback: CallbackQuery):
     uid = callback.from_user.id
+    username = (callback.from_user.username or "").lower()
     users = load_users()
     user = get_user(users, str(uid), callback.from_user.username)
 
-    if await is_subscribed(uid):
+    if username in SKIP_SUB_USERNAMES:
         user["subscribed"] = True
         save_users(users)
         await callback.message.edit_text(
-            "✅ Подписка подтверждена. Теперь доступ открыт.\n\n"
-            "Профиль и подписка: /myprofile"
+            "✅ Доступ открыт.\n\nПрофиль: /myprofile"
         )
         await callback.answer("Готово")
-    else:
-        await callback.answer("Вы ещё не подписались на канал.", show_alert=True)
+        return
+
+    try:
+        member = await bot.get_chat_member(CHANNEL_ID, uid)
+        if member.status in ("member", "administrator", "creator"):
+            user["subscribed"] = True
+            save_users(users)
+            await callback.message.edit_text(
+                "✅ Подписка подтверждена. Доступ открыт.\n\nПрофиль: /myprofile"
+            )
+            await callback.answer("Готово")
+            return
+    except Exception as e:
+        print(f"Ошибка проверки: {e}")
+
+    await callback.answer("Вы ещё не подписались на канал.", show_alert=True)
 
 
 @dp.message(Command("myprofile"))
