@@ -103,7 +103,7 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
     else:
         if username:
             users[uid]["username"] = username
-        for k, v in {
+        defaults = {
             "can_choose_username": False,
             "sub_until_ts": None,
             "last_seen_ts": int(time.time()),
@@ -114,7 +114,8 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "subscribed": False,
             "join_request_pending": False,
             "blocked": False,
-        }.items():
+        }
+        for k, v in defaults.items():
             users[uid].setdefault(k, v)
     return users[uid]
 
@@ -901,4 +902,8 @@ async def cmd_buy(message: Message):
             await message.answer("⚠️ У тебя не установлен юзернейм в Telegram.")
             return
     else:
-        final
+        final_username = MY_USERNAME
+
+    await message.answer(
+        offer_text(price, currency, lang, link, final_username),
+        reply_m
