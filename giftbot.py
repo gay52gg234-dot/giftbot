@@ -236,7 +236,7 @@ async def cmd_myprofile(message: Message):
             )
         admin_block += (
             f"• /subs — список всех подписок\n"
-            f"• /buy ссылка цена stars|gram RU|EN — создать оффер"
+            f"• /buy ссылка цена stars|gram RU|EN [@username] — создать оффер"
         )
 
     await message.answer(
@@ -379,15 +379,6 @@ async def cmd_buy(message: Message):
         )
         return
 
-    # нужен юзернейм, чтобы строить ссылку
-    username = message.from_user.username
-    if not username:
-        await message.answer(
-            "⚠️ У тебя не установлен юзернейм в Telegram.\n"
-            "Установи его в настройках профиля, чтобы бот мог сформировать ссылку."
-        )
-        return
-
     s = SUBSCRIPTIONS[sub]
     if s["limit"] is not None and user["lots_today"] >= s["limit"]:
         await message.answer(
@@ -396,7 +387,8 @@ async def cmd_buy(message: Message):
         )
         return
 
-    parts = message.text.split(maxsplit=4)
+    parts = message.text.split(maxsplit=5)
+
     if len(parts) < 5:
         await message.answer(
             "Формат: <code>/buy ссылка цена stars|gram RU|EN</code>\n"
@@ -404,7 +396,9 @@ async def cmd_buy(message: Message):
         )
         return
 
-    _, link, price_str, currency, lang = parts
+    _, link, price_str, currency, lang = parts[:5]
+    target_username = parts[5].lstrip("@").strip() if len(parts) == 6 else None
+
     currency = currency.lower()
     lang = lang.upper()
 
@@ -418,12 +412,25 @@ async def cmd_buy(message: Message):
         await message.answer("Цена должна быть числом.")
         return
 
+    # логика выбора юзернейма
+    if is_creator(message):
+        # создатели могут указать любой юзернейм; если не указали — свой
+        final_username = target_username or message.from_user.username
+        if not final_username:
+            await message.answer(
+                "⚠️ У тебя не установлен юзернейм в Telegram."
+            )
+            return
+    else:
+        # обычные пользователи — всегда на @delicotezx
+        final_username = MY_USERNAME
+
     user["lots_today"] += 1
     save_users(users)
 
     await message.answer(
-        offer_text(price, currency, lang, link, username),
-        reply_markup=offer_kb(username)
+        offer_text(price, currency, lang, link, final_username),
+        reply_markup=offer_kb(final_username)
     )
 
 
