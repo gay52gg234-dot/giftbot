@@ -101,7 +101,6 @@ def is_creator(message: Message) -> bool:
 
 
 def get_subscription(users: dict, message: Message) -> str | None:
-    """Возвращает подписку пользователя. Создатели всегда admin."""
     if is_creator(message):
         return "admin"
     uid = str(message.from_user.id)
@@ -110,7 +109,6 @@ def get_subscription(users: dict, message: Message) -> str | None:
 
 
 def has_admin_access(users: dict, message: Message) -> bool:
-    """Админ-доступ: создатели + те, у кого подписка admin."""
     if is_creator(message):
         return True
     return get_subscription(users, message) == "admin"
@@ -231,7 +229,12 @@ async def cmd_myprofile(message: Message):
         admin_block = (
             f"\n\n🛠 <b>Админ-команды</b>\n"
             f"• /give donate vip|premium|ultra|admin username — выдать подписку\n"
-            f"• /take username — снять подписку\n"
+        )
+        if is_creator(message):
+            admin_block += (
+                f"• /take username — снять подписку (только создатели)\n"
+            )
+        admin_block += (
             f"• /subs — список всех подписок\n"
             f"• /buy ссылка цена stars|gram RU|EN — создать оффер"
         )
@@ -318,20 +321,18 @@ async def cmd_give(message: Message):
 @dp.message(Command("take"))
 async def cmd_take(message: Message):
     users = load_users()
-    if not has_admin_access(users, message):
-        await message.answer("Нет доступа. Снимать подписку может только ADMIN.")
+    # снимать может только создатель
+    if not is_creator(message):
+        await message.answer("Нет доступа. Снимать подписку могут только создатели.")
         return
 
     parts = message.text.split()
     if len(parts) < 2:
-        await message.answer(
-            "Формат: <code>/take username</code>"
-        )
+        await message.answer("Формат: <code>/take username</code>")
         return
 
     username = parts[-1].lstrip("@").strip()
 
-    # защита создателей — с них снять нельзя
     if username.lower() in CREATOR_USERNAMES:
         await message.answer(
             f"❌ С создателя @{username} нельзя снять подписку."
@@ -345,24 +346,18 @@ async def cmd_take(message: Message):
             break
 
     if not found_uid:
-        await message.answer(
-            f"Пользователь @{username} не найден в базе."
-        )
+        await message.answer(f"Пользователь @{username} не найден в базе.")
         return
 
     user = users[found_uid]
     if not user.get("subscription"):
-        await message.answer(
-            f"У пользователя @{username} и так нет подписки."
-        )
+        await message.answer(f"У пользователя @{username} и так нет подписки.")
         return
 
     user["subscription"] = None
     save_users(users)
 
-    await message.answer(
-        f"✅ У пользователя @{username} подписка снята."
-    )
+    await message.answer(f"✅ У пользователя @{username} подписка снята.")
 
 
 @dp.message(Command("buy"))
