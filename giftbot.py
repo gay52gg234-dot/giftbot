@@ -223,12 +223,10 @@ async def require_subscription(message: Message) -> bool:
     users = load_users()
     user = get_user(users, str(uid), message.from_user.username)
 
-    # 1. заблокирован навсегда
     if user.get("blocked"):
         await message.answer("❌ Вы заблокированы в этом боте.")
         return False
 
-    # 2. создатели и psusc — всегда доступ
     if message.from_user and message.from_user.username:
         if message.from_user.username.lower() in SKIP_SUB_USERNAMES:
             return True
@@ -236,15 +234,12 @@ async def require_subscription(message: Message) -> bool:
     if is_creator(message):
         return True
 
-    # 3. уже подтверждён
     if user.get("subscribed"):
         return True
 
-    # 4. заявка подана — засчитываем
     if user.get("join_request_pending"):
         return True
 
-    # 5. проверяем канал
     try:
         member = await bot.get_chat_member(CHANNEL_ID, uid)
         if member.status in ("member", "administrator", "creator"):
@@ -252,7 +247,6 @@ async def require_subscription(message: Message) -> bool:
             save_users(users)
             return True
         else:
-            # если вышел/кикнут — сбрасываем
             user["subscribed"] = False
             user["join_request_pending"] = False
             save_users(users)
@@ -514,7 +508,7 @@ async def cmd_myprofile(message: Message):
                 f"• /take username — снять подписку (только создатели)\n"
                 f"• /take prava username — снять право (только создатели)\n"
                 f"• /block username — заблокировать навсегда\n"
-                f"• /unblock username — разблокировать\n"
+                f"• /unblock username / /unban username — разблокировать\n"
                 f"• /stats — количество пользователей\n"
             )
         admin_block += (
@@ -577,7 +571,7 @@ async def cmd_block(message: Message):
         pass
 
 
-@dp.message(Command("unblock"))
+@dp.message(Command("unblock", "unban"))
 async def cmd_unblock(message: Message):
     if not is_creator(message):
         await message.answer("Нет доступа. Разблокировать могут только создатели.")
@@ -943,4 +937,54 @@ async def cmd_take(message: Message):
         await message.answer(f"У пользователя @{username} и так нет подписки.")
         return
 
-    user["
+    user["subscription"] = None
+    user["sub_until_ts"] = None
+    save_users(users)
+
+    await message.answer(f"✅ У пользователя @{username} подписка снята.")
+
+    try:
+        await bot.send_message(
+            int(found_uid),
+            "⚠️ Ваша подписка была снята.\n\n"
+            "По вопросам подписки — @delicotezx"
+        )
+    except Exception:
+        pass
+
+
+@dp.message(Command("buy"))
+async def cmd_buy(message: Message):
+    if not await require_subscription(message):
+        return
+
+    users = load_users()
+    uid = str(message.from_user.id)
+    user = get_user(users, uid, message.from_user.username)
+    reset_if_new_day(user)
+
+    if is_creator(message):
+        user["subscription"] = "admin"
+
+    check_sub_expiry(user)
+    save_users(users)
+
+    sub = get_subscription(users, message)
+    if not sub:
+        await message.answer(
+            "❌ У вас нет подписки.\n\n"
+            f"По вопросам подписки — @{MY_USERNAME}"
+        )
+        return
+
+    s = SUBSCRIPTIONS[sub]
+    limit = s["limit"]
+
+    bonus = user.get("bonus_lots", 0)
+    if limit is not None and user["lots_today"] >= limit:
+        if bonus > 0:
+            user["bonus_lots"] = bonus - 1
+            save_users(users)
+        else:
+            await message.answer(
+                f"⚠️ Лимит лотов на сегодня
