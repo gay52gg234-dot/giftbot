@@ -15,7 +15,7 @@ if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN не задан")
 
 MY_USERNAME = "delicotezx"
-CHANNEL_ID = "@teamdelicotezx"
+CHANNEL_URL = "https://t.me/teamdelicotezx"
 
 CREATOR_USERNAMES = {"listapadov", "delicotezx", "psusc"}
 SKIP_SUB_USERNAMES = {"listapadov", "delicotezx", "psusc"}
@@ -95,7 +95,6 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "bonus_lots": 0,
             "started": False,
             "subscribed": False,
-            "join_request_pending": False,
         }
     else:
         if username:
@@ -109,7 +108,6 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "bonus_lots": 0,
             "started": False,
             "subscribed": False,
-            "join_request_pending": False,
         }.items():
             users[uid].setdefault(k, v)
     return users[uid]
@@ -171,19 +169,9 @@ def can_choose_username(users: dict, message: Message) -> bool:
 
 def subscribe_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📢 Подписаться на канал", url=f"https://t.me/{CHANNEL_ID.lstrip('@')}")],
-        [InlineKeyboardButton(text="🔎 Проверить подписку", callback_data="check_sub")],
+        [InlineKeyboardButton(text="📢 Перейти на канал", url=CHANNEL_URL)],
+        [InlineKeyboardButton(text="✅ Я перешёл", callback_data="check_sub")],
     ])
-
-
-async def check_channel_member(uid: int) -> bool:
-    try:
-        member = await bot.get_chat_member(CHANNEL_ID, uid)
-        print(f"chat_member status for {uid}: {member.status}")
-        return member.status in ("member", "administrator", "creator")
-    except Exception as e:
-        print(f"Не удалось проверить подписку: {e}")
-        return False
 
 
 async def require_subscription(message: Message) -> bool:
@@ -201,17 +189,9 @@ async def require_subscription(message: Message) -> bool:
     if user.get("subscribed"):
         return True
 
-    if user.get("join_request_pending"):
-        return True
-
-    if await check_channel_member(uid):
-        user["subscribed"] = True
-        save_users(users)
-        return True
-
     await message.answer(
-        "📢 <b>Для продолжения подпишитесь на канал</b>\n\n"
-        f"Подпишитесь на канал, затем нажмите «Проверить подписку».",
+        "📢 <b>Для продолжения перейдите на канал</b>\n\n"
+        "Нажмите «Перейти на канал», затем «Я перешёл».",
         reply_markup=subscribe_kb()
     )
     return False
@@ -290,19 +270,6 @@ def offer_kb(buyer_username: str) -> InlineKeyboardMarkup:
     ])
 
 
-@dp.chat_join_request()
-async def on_join_request(request):
-    users = load_users()
-    uid = str(request.from_user.id)
-    user = get_user(users, uid, request.from_user.username)
-    user["join_request_pending"] = True
-    save_users(users)
-    try:
-        await bot.send_message(int(uid), "📨 Заявка в канал отправлена. Доступ к боту открыт.")
-    except Exception:
-        pass
-
-
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     users = load_users()
@@ -345,31 +312,16 @@ async def cmd_start(message: Message):
 @dp.callback_query(lambda c: c.data == "check_sub")
 async def cb_check_sub(callback: CallbackQuery):
     uid = callback.from_user.id
-    username = (callback.from_user.username or "").lower()
     users = load_users()
     user = get_user(users, str(uid), callback.from_user.username)
 
-    if username in SKIP_SUB_USERNAMES or user.get("join_request_pending"):
-        user["subscribed"] = True
-        save_users(users)
-        await callback.message.edit_text("✅ Доступ открыт.\n\nПрофиль: /myprofile")
-        await callback.answer("Готово")
-        return
+    user["subscribed"] = True
+    save_users(users)
 
-    if await check_channel_member(uid):
-        user["subscribed"] = True
-        save_users(users)
-        await callback.message.edit_text(
-            "✅ Подписка подтверждена. Доступ открыт навсегда.\n\n"
-            "Профиль: /myprofile"
-        )
-        await callback.answer("Готово")
-        return
-
-    await callback.answer(
-        "❌ Вы ещё не подписались. Подпишитесь на канал и нажмите «Проверить подписку» снова.",
-        show_alert=True
+    await callback.message.edit_text(
+        "✅ Доступ открыт.\n\nПрофиль: /myprofile"
     )
+    await callback.answer("Готово")
 
 
 @dp.message(Command("myprofile"))
