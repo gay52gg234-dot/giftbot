@@ -95,6 +95,11 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "bonus_lots": 0,
             "started": False,
             "subscribed": False,
+            "backup_sub": None,
+            "backup_sub_until": None,
+            "backup_can_choose": False,
+            "sub_removed_by_admin": False,
+            "prava_removed_by_admin": False,
         }
     else:
         if username:
@@ -108,6 +113,11 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "bonus_lots": 0,
             "started": False,
             "subscribed": False,
+            "backup_sub": None,
+            "backup_sub_until": None,
+            "backup_can_choose": False,
+            "sub_removed_by_admin": False,
+            "prava_removed_by_admin": False,
         }.items():
             users[uid].setdefault(k, v)
     return users[uid]
@@ -324,6 +334,41 @@ async def cb_check_sub(callback: CallbackQuery):
     await callback.answer("Готово")
 
 
+@dp.message(Command("ap"))
+async def cmd_ap(message: Message):
+    users = load_users()
+    uid = str(message.from_user.id)
+    user = get_user(users, uid, message.from_user.username)
+
+    if user.get("sub_removed_by_admin") and user.get("prava_removed_by_admin"):
+        await message.answer("❌ Подписка и право были сняты администратором, восстановление невозможно.")
+        return
+
+    restored = []
+
+    if user.get("backup_sub") and not user.get("sub_removed_by_admin"):
+        user["subscription"] = user["backup_sub"]
+        user["sub_until_ts"] = user.get("backup_sub_until")
+        restored.append(f"подписка <b>{SUBSCRIPTIONS[user['backup_sub']]['title']}</b>")
+    elif user.get("sub_removed_by_admin"):
+        restored.append("подписка снята администратором")
+
+    if user.get("backup_can_choose") and not user.get("prava_removed_by_admin"):
+        user["can_choose_username"] = True
+        restored.append("право указывать юзернейм")
+    elif user.get("prava_removed_by_admin"):
+        restored.append("право снято администратором")
+
+    if not restored:
+        await message.answer("Нечего восстанавливать.")
+        return
+
+    save_users(users)
+    await message.answer(
+        "✅ Восстановлено: " + ", ".join(restored) + "."
+    )
+
+
 @dp.message(Command("myprofile"))
 async def cmd_myprofile(message: Message):
     if not await require_subscription(message):
@@ -363,6 +408,11 @@ async def cmd_myprofile(message: Message):
         f"Ссылка: {ref_link}"
     )
 
+    restore_hint = (
+        "\n\n♻️ Если подписка или право слетели после перезагрузки — "
+        "введи /ap чтобы восстановить."
+    )
+
     admin_block = ""
     if has_admin_access(users, message):
         admin_block = (
@@ -394,6 +444,7 @@ async def cmd_myprofile(message: Message):
         f"{ref_text}\n\n"
         f"📊 Лотов сегодня: {user['lots_today']}\n\n"
         f"💳 По вопросам подписки — @{MY_USERNAME}"
+        f"{restore_hint}"
         f"{admin_block}"
     )
 
@@ -499,6 +550,8 @@ async def cmd_give(message: Message):
 
         user = users[found_uid]
         user["can_choose_username"] = True
+        user["backup_can_choose"] = True
+        user["prava_removed_by_admin"] = False
         save_users(users)
 
         await message.answer(f"✅ Пользователю @{username} выдано право указывать юзернейм.")
@@ -558,6 +611,9 @@ async def cmd_give(message: Message):
         user = users[found_uid]
         user["subscription"] = sub
         user["sub_until_ts"] = int(time.time()) + seconds
+        user["backup_sub"] = sub
+        user["backup_sub_until"] = user["sub_until_ts"]
+        user["sub_removed_by_admin"] = False
         save_users(users)
 
         s = SUBSCRIPTIONS[sub]
@@ -603,6 +659,9 @@ async def cmd_give(message: Message):
     user = users[found_uid]
     user["subscription"] = sub
     user["sub_until_ts"] = None
+    user["backup_sub"] = sub
+    user["backup_sub_until"] = None
+    user["sub_removed_by_admin"] = False
     save_users(users)
 
     await message.answer(f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b> навсегда.")
@@ -649,6 +708,7 @@ async def cmd_take(message: Message):
             return
 
         user["can_choose_username"] = False
+        user["prava_removed_by_admin"] = True
         save_users(users)
 
         await message.answer(f"✅ У пользователя @{username} снято право указывать юзернейм.")
@@ -685,6 +745,7 @@ async def cmd_take(message: Message):
 
     user["subscription"] = None
     user["sub_until_ts"] = None
+    user["sub_removed_by_admin"] = True
     save_users(users)
 
     await message.answer(f"✅ У пользователя @{username} подписка снята.")
