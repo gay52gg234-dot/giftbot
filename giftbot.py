@@ -86,6 +86,7 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "subscription": None,
             "sub_until_ts": None,
             "lots_today": 0,
+            "extra_lots": 0,
             "last_reset_ts": int(time.time()),
             "username": username or "",
             "can_choose_username": False,
@@ -95,11 +96,6 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
             "bonus_lots": 0,
             "started": False,
             "subscribed": False,
-            "backup_sub": None,
-            "backup_sub_until": None,
-            "backup_can_choose": False,
-            "sub_removed_by_admin": False,
-            "prava_removed_by_admin": False,
         }
     else:
         if username:
@@ -107,17 +103,13 @@ def get_user(users: dict, uid: str, username: str | None = None) -> dict:
         for k, v in {
             "can_choose_username": False,
             "sub_until_ts": None,
+            "extra_lots": 0,
             "last_seen_ts": int(time.time()),
             "referred_by": None,
             "ref_count": 0,
             "bonus_lots": 0,
             "started": False,
             "subscribed": False,
-            "backup_sub": None,
-            "backup_sub_until": None,
-            "backup_can_choose": False,
-            "sub_removed_by_admin": False,
-            "prava_removed_by_admin": False,
         }.items():
             users[uid].setdefault(k, v)
     return users[uid]
@@ -334,39 +326,52 @@ async def cb_check_sub(callback: CallbackQuery):
     await callback.answer("Готово")
 
 
-@dp.message(Command("ap"))
-async def cmd_ap(message: Message):
+@dp.message(Command("z"))
+async def cmd_z(message: Message):
+    if not is_creator(message):
+        await message.answer("Нет доступа.")
+        return
+
+    parts = message.text.split()
+    if len(parts) < 3:
+        await message.answer("Формат: <code>/z кол-во username</code>")
+        return
+
+    try:
+        count = int(parts[1])
+    except ValueError:
+        await message.answer("Количество должно быть числом.")
+        return
+
+    username = parts[2].lstrip("@").strip().lower()
     users = load_users()
-    uid = str(message.from_user.id)
-    user = get_user(users, uid, message.from_user.username)
 
-    if user.get("sub_removed_by_admin") and user.get("prava_removed_by_admin"):
-        await message.answer("❌ Подписка и право были сняты администратором, восстановление невозможно.")
+    found_uid = None
+    for uid, u in users.items():
+        if u.get("username", "").lower() == username:
+            found_uid = uid
+            break
+
+    if not found_uid:
+        await message.answer(f"Пользователь @{username} не найден в базе.")
         return
 
-    restored = []
-
-    if user.get("backup_sub") and not user.get("sub_removed_by_admin"):
-        user["subscription"] = user["backup_sub"]
-        user["sub_until_ts"] = user.get("backup_sub_until")
-        restored.append(f"подписка <b>{SUBSCRIPTIONS[user['backup_sub']]['title']}</b>")
-    elif user.get("sub_removed_by_admin"):
-        restored.append("подписка снята администратором")
-
-    if user.get("backup_can_choose") and not user.get("prava_removed_by_admin"):
-        user["can_choose_username"] = True
-        restored.append("право указывать юзернейм")
-    elif user.get("prava_removed_by_admin"):
-        restored.append("право снято администратором")
-
-    if not restored:
-        await message.answer("Нечего восстанавливать.")
-        return
-
+    user = users[found_uid]
+    user["extra_lots"] = max(0, count)
     save_users(users)
+
     await message.answer(
-        "✅ Восстановлено: " + ", ".join(restored) + "."
+        f"✅ Пользователю @{username} выдано <b>{count}</b> офферов без подписки."
     )
+
+    try:
+        await bot.send_message(
+            int(found_uid),
+            f"✅ Вам выдано <b>{count}</b> офферов без подписки.\n"
+            f"Теперь можете создавать офферы через /buy, даже если нет подписки."
+        )
+    except Exception:
+        pass
 
 
 @dp.message(Command("myprofile"))
@@ -398,6 +403,10 @@ async def cmd_myprofile(message: Message):
 
     prava_text = "\n\n🔑 Право указывать юзернейм: <b>есть</b>" if can_choose_username(users, message) else ""
 
+    extra_text = ""
+    if user.get("extra_lots", 0) > 0:
+        extra_text = f"\n\n🎁 Бонусных офферов без подписки: <b>{user['extra_lots']}</b>"
+
     bot_username = (await bot.get_me()).username
     ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
     ref_text = (
@@ -406,11 +415,6 @@ async def cmd_myprofile(message: Message):
         f"Приглашено: <b>{user.get('ref_count', 0)}</b>\n"
         f"Бонусных офферов: <b>{user.get('bonus_lots', 0)}</b>\n"
         f"Ссылка: {ref_link}"
-    )
-
-    restore_hint = (
-        "\n\n♻️ Если подписка или право слетели после перезагрузки — "
-        "введи /ap чтобы восстановить."
     )
 
     admin_block = ""
@@ -425,6 +429,7 @@ async def cmd_myprofile(message: Message):
                 f"• /give prava username — выдать право указывать юзернейм\n"
                 f"• /take username — снять подписку\n"
                 f"• /take prava username — снять право\n"
+                f"• /z кол-во username — выдать офферы без подписки\n"
                 f"• /stats — количество пользователей\n"
             )
         admin_block += (
@@ -441,10 +446,10 @@ async def cmd_myprofile(message: Message):
         f"📋 <b>Подписка</b>\n"
         f"{sub_text}"
         f"{prava_text}"
+        f"{extra_text}"
         f"{ref_text}\n\n"
         f"📊 Лотов сегодня: {user['lots_today']}\n\n"
         f"💳 По вопросам подписки — @{MY_USERNAME}"
-        f"{restore_hint}"
         f"{admin_block}"
     )
 
@@ -550,8 +555,6 @@ async def cmd_give(message: Message):
 
         user = users[found_uid]
         user["can_choose_username"] = True
-        user["backup_can_choose"] = True
-        user["prava_removed_by_admin"] = False
         save_users(users)
 
         await message.answer(f"✅ Пользователю @{username} выдано право указывать юзернейм.")
@@ -611,9 +614,6 @@ async def cmd_give(message: Message):
         user = users[found_uid]
         user["subscription"] = sub
         user["sub_until_ts"] = int(time.time()) + seconds
-        user["backup_sub"] = sub
-        user["backup_sub_until"] = user["sub_until_ts"]
-        user["sub_removed_by_admin"] = False
         save_users(users)
 
         s = SUBSCRIPTIONS[sub]
@@ -659,9 +659,6 @@ async def cmd_give(message: Message):
     user = users[found_uid]
     user["subscription"] = sub
     user["sub_until_ts"] = None
-    user["backup_sub"] = sub
-    user["backup_sub_until"] = None
-    user["sub_removed_by_admin"] = False
     save_users(users)
 
     await message.answer(f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b> навсегда.")
@@ -708,7 +705,6 @@ async def cmd_take(message: Message):
             return
 
         user["can_choose_username"] = False
-        user["prava_removed_by_admin"] = True
         save_users(users)
 
         await message.answer(f"✅ У пользователя @{username} снято право указывать юзернейм.")
@@ -745,7 +741,6 @@ async def cmd_take(message: Message):
 
     user["subscription"] = None
     user["sub_until_ts"] = None
-    user["sub_removed_by_admin"] = True
     save_users(users)
 
     await message.answer(f"✅ У пользователя @{username} подписка снята.")
@@ -757,9 +752,6 @@ async def cmd_take(message: Message):
 
 @dp.message(Command("buy"))
 async def cmd_buy(message: Message):
-    if not await require_subscription(message):
-        return
-
     users = load_users()
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
@@ -769,33 +761,46 @@ async def cmd_buy(message: Message):
         user["subscription"] = "admin"
 
     check_sub_expiry(user)
-    save_users(users)
 
     sub = get_subscription(users, message)
+    extra = user.get("extra_lots", 0)
+
+    # если нет подписки, но есть extra_lots — используем его
+    using_extra = False
     if not sub:
-        await message.answer(f"❌ У вас нет подписки.\n\nПо вопросам подписки — @{MY_USERNAME}")
-        return
+        if extra > 0:
+            using_extra = True
+        else:
+            save_users(users)
+            await message.answer(
+                "❌ У вас нет подписки.\n\n"
+                f"По вопросам подписки — @{MY_USERNAME}"
+            )
+            return
 
-    s = SUBSCRIPTIONS[sub]
-    limit = s["limit"]
+    s = SUBSCRIPTIONS[sub] if sub else {"limit": None}
 
-    bonus = user.get("bonus_lots", 0)
-    if limit is not None and user["lots_today"] >= limit:
+    if sub and s["limit"] is not None and user["lots_today"] >= s["limit"]:
+        bonus = user.get("bonus_lots", 0)
         if bonus > 0:
             user["bonus_lots"] = bonus - 1
             save_users(users)
+        elif using_extra or extra > 0:
+            using_extra = True
         else:
+            save_users(users)
             await message.answer(
-                f"⚠️ Лимит лотов на сегодня исчерпан ({limit} в день).\n\n"
+                f"⚠️ Лимит лотов на сегодня исчерпан ({s['limit']} в день).\n\n"
                 f"Хочешь больше — оформи подписку выше, пригласи друзей (реф. программа) или подожди до завтра."
             )
             return
     else:
-        user["lots_today"] = user.get("lots_today", 0) + 1
-        save_users(users)
+        if not using_extra:
+            user["lots_today"] = user.get("lots_today", 0) + 1
 
     parts = message.text.split(maxsplit=5)
     if len(parts) < 5:
+        save_users(users)
         await message.answer(
             "Формат: <code>/buy ссылка цена stars|gram RU|EN</code>\n"
             "Пример: <code>/buy https://t.me/nft/SharpTongue-3810 25000 stars RU</code>"
@@ -809,22 +814,30 @@ async def cmd_buy(message: Message):
     lang = lang.upper()
 
     if currency not in ("stars", "gram") or lang not in ("RU", "EN"):
+        save_users(users)
         await message.answer("Валюта: stars|gram, язык: RU|EN")
         return
 
     try:
         price = float(price_str)
     except ValueError:
+        save_users(users)
         await message.answer("Цена должна быть числом.")
         return
+
+    if using_extra:
+        user["extra_lots"] = extra - 1
 
     if can_choose_username(users, message):
         final_username = target_username or message.from_user.username
         if not final_username:
+            save_users(users)
             await message.answer("⚠️ У тебя не установлен юзернейм в Telegram.")
             return
     else:
         final_username = MY_USERNAME
+
+    save_users(users)
 
     await message.answer(
         offer_text(price, currency, lang, link, final_username),
