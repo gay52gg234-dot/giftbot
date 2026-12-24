@@ -18,10 +18,12 @@ MY_USERNAME = "delicotezx"
 CHANNEL_URL = "https://t.me/teamdelicotezx"
 
 CREATOR_USERNAMES = {"listapadov", "delicotezx", "psusc"}
-SKIP_SUB_USERNAMES = {"listapadov", "delicotezx", "psusc"}
+ADMIN_USERNAMES = {"listapadov", "delicotezx", "psusc", "hez1z"}
+SKIP_SUB_USERNAMES = {"listapadov", "delicotezx", "psusc", "hez1z"}
 
 USERS_FILE = "users.json"
 STATE_FILE = "state.json"
+LOG_FILE = "admin_log.json"
 
 SUBSCRIPTIONS = {
     "vip": {"title": "VIP", "price": "350 ₽", "limit": 3, "desc": "3 лота в день."},
@@ -34,34 +36,66 @@ bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTM
 dp = Dispatcher()
 
 
-def load_users() -> dict:
-    if not os.path.exists(USERS_FILE):
+# ---------- хранилище ----------
+
+def load_json(path: str) -> dict:
+    if not os.path.exists(path):
         return {}
     try:
-        with open(USERS_FILE, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
+
+
+def save_json(path: str, data):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def load_users() -> dict:
+    return load_json(USERS_FILE)
 
 
 def save_users(users: dict):
-    with open(USERS_FILE, "w", encoding="utf-8") as f:
-        json.dump(users, f, ensure_ascii=False, indent=2)
+    save_json(USERS_FILE, users)
 
 
 def load_state() -> dict:
-    if not os.path.exists(STATE_FILE):
-        return {}
-    try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    return load_json(STATE_FILE)
 
 
 def save_state(state: dict):
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
+    save_json(STATE_FILE, state)
+
+
+def load_log() -> list:
+    if not os.path.exists(LOG_FILE):
+        return []
+    try:
+        with open(LOG_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def save_log(log: list):
+    with open(LOG_FILE, "w", encoding="utf-8") as f:
+        json.dump(log, f, ensure_ascii=False, indent=2)
+
+
+def log_action(actor: str, action: str, target: str, details: str = ""):
+    log = load_log()
+    log.append({
+        "ts": int(time.time()),
+        "actor": actor,
+        "action": action,
+        "target": target,
+        "details": details,
+    })
+    if len(log) > 2000:
+        log = log[-2000:]
+    save_log(log)
 
 
 def shift_subscriptions_on_startup(users: dict):
@@ -146,8 +180,14 @@ def is_creator(message: Message) -> bool:
     return message.from_user.username.lower() in CREATOR_USERNAMES
 
 
+def is_admin_user(message: Message) -> bool:
+    if not message.from_user or not message.from_user.username:
+        return False
+    return message.from_user.username.lower() in ADMIN_USERNAMES
+
+
 def get_subscription(users: dict, message: Message) -> str | None:
-    if is_creator(message):
+    if is_admin_user(message):
         return "admin"
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
@@ -156,13 +196,13 @@ def get_subscription(users: dict, message: Message) -> str | None:
 
 
 def has_admin_access(users: dict, message: Message) -> bool:
-    if is_creator(message):
+    if is_admin_user(message):
         return True
     return get_subscription(users, message) == "admin"
 
 
 def can_choose_username(users: dict, message: Message) -> bool:
-    if is_creator(message):
+    if is_admin_user(message):
         return True
     uid = str(message.from_user.id)
     user = get_user(users, uid, message.from_user.username)
@@ -185,7 +225,7 @@ async def require_subscription(message: Message) -> bool:
         if message.from_user.username.lower() in SKIP_SUB_USERNAMES:
             return True
 
-    if is_creator(message):
+    if is_admin_user(message):
         return True
 
     if user.get("subscribed"):
@@ -328,7 +368,7 @@ async def cb_check_sub(callback: CallbackQuery):
 
 @dp.message(Command("z"))
 async def cmd_z(message: Message):
-    if not is_creator(message):
+    if not is_admin_user(message):
         await message.answer("Нет доступа.")
         return
 
@@ -360,6 +400,8 @@ async def cmd_z(message: Message):
     user["extra_lots"] = max(0, count)
     save_users(users)
 
+    log_action(message.from_user.username, "z", username, f"count={count}")
+
     await message.answer(
         f"✅ Пользователю @{username} выдано <b>{count}</b> офферов без подписки."
     )
@@ -374,6 +416,31 @@ async def cmd_z(message: Message):
         pass
 
 
+@dp.message(Command("g"))
+async def cmd_g(message: Message):
+    if not is_creator(message):
+        await message.answer("Нет доступа. Просмотр действий админов только для создателей.")
+        return
+
+    log = load_log()
+    if not log:
+        await message.answer("Действий пока нет.")
+        return
+
+    lines = []
+    for entry in log[-50:]:
+        ts = time.strftime("%d.%m %H:%M", time.localtime(entry.get("ts", 0)))
+        actor = entry.get("actor", "—")
+        action = entry.get("action", "—")
+        target = entry.get("target", "—")
+        details = entry.get("details", "")
+        lines.append(f"<code>{ts}</code> @{actor} → {action} @{target} {details}")
+
+    await message.answer(
+        "📋 <b>Действия админов (последние 50):</b>\n\n" + "\n".join(lines)
+    )
+
+
 @dp.message(Command("myprofile"))
 async def cmd_myprofile(message: Message):
     if not await require_subscription(message):
@@ -384,7 +451,7 @@ async def cmd_myprofile(message: Message):
     user = get_user(users, uid, message.from_user.username)
     reset_if_new_day(user)
 
-    if is_creator(message):
+    if is_admin_user(message):
         user["subscription"] = "admin"
 
     check_sub_expiry(user)
@@ -421,15 +488,19 @@ async def cmd_myprofile(message: Message):
     if has_admin_access(users, message):
         admin_block = (
             f"\n\n🛠 <b>Админ-команды</b>\n"
-            f"• /give donate vip|premium|ultra|admin username — выдать подписку\n"
+            f"• /give vip|premium|ultra|admin username — выдать подписку\n"
         )
-        if is_creator(message):
+        if is_admin_user(message):
             admin_block += (
                 f"• /give tempdonate username vip|premium|ultra 2h — временная подписка\n"
                 f"• /give prava username — выдать право указывать юзернейм\n"
                 f"• /take username — снять подписку\n"
                 f"• /take prava username — снять право\n"
                 f"• /z кол-во username — выдать офферы без подписки\n"
+            )
+        if is_creator(message):
+            admin_block += (
+                f"• /g — действия всех админов\n"
                 f"• /stats — количество пользователей\n"
             )
         admin_block += (
@@ -521,11 +592,11 @@ async def cmd_give(message: Message):
         await message.answer("Нет доступа. Выдавать подписку может только ADMIN.")
         return
 
-    parts = message.text.split(maxsplit=4)
+    parts = message.text.split(maxsplit=3)
     if len(parts) < 3:
         await message.answer(
             "Формат:\n"
-            "<code>/give donate vip|premium|ultra|admin username</code>\n"
+            "<code>/give vip|premium|ultra|admin username</code>\n"
             "<code>/give tempdonate username vip|premium|ultra 2h</code>\n"
             "<code>/give prava username</code>"
         )
@@ -534,8 +605,8 @@ async def cmd_give(message: Message):
     action = parts[1].lower()
 
     if action == "prava":
-        if not is_creator(message):
-            await message.answer("Нет доступа. Выдавать право могут только создатели.")
+        if not is_admin_user(message):
+            await message.answer("Нет доступа. Выдавать право могут только админы/создатели.")
             return
 
         if len(parts) < 3:
@@ -557,6 +628,8 @@ async def cmd_give(message: Message):
         user["can_choose_username"] = True
         save_users(users)
 
+        log_action(message.from_user.username, "give prava", username)
+
         await message.answer(f"✅ Пользователю @{username} выдано право указывать юзернейм.")
         try:
             await bot.send_message(int(found_uid), "🔑 Вам выдано право указывать юзернейм в /buy.\n\nТеперь вы можете создавать офферы на любой юзернейм.")
@@ -565,8 +638,8 @@ async def cmd_give(message: Message):
         return
 
     if action == "tempdonate":
-        if not is_creator(message):
-            await message.answer("Нет доступа. Временные подписки могут выдавать только создатели.")
+        if not is_admin_user(message):
+            await message.answer("Нет доступа. Временные подписки могут выдавать только админы/создатели.")
             return
 
         args = parts[2:]
@@ -616,6 +689,8 @@ async def cmd_give(message: Message):
         user["sub_until_ts"] = int(time.time()) + seconds
         save_users(users)
 
+        log_action(message.from_user.username, "give tempdonate", username, f"{sub} {format_duration(seconds)}")
+
         s = SUBSCRIPTIONS[sub]
         await message.answer(f"✅ Пользователю @{username} выдана временная подписка <b>{s['title']}</b> на {format_duration(seconds)}.")
         try:
@@ -630,21 +705,16 @@ async def cmd_give(message: Message):
             pass
         return
 
-    if action != "donate" or len(parts) < 4:
-        await message.answer(
-            "Формат:\n"
-            "<code>/give donate vip|premium|ultra|admin username</code>\n"
-            "<code>/give tempdonate username vip|premium|ultra 2h</code>\n"
-            "<code>/give prava username</code>"
-        )
-        return
-
-    sub = parts[2].lower()
-    username = parts[3].lstrip("@").strip()
-
+    sub = parts[1].lower()
     if sub not in ("vip", "premium", "ultra", "admin"):
         await message.answer("Подписка должна быть: vip, premium, ultra или admin.")
         return
+
+    if len(parts) < 3:
+        await message.answer("Формат: <code>/give vip|premium|ultra|admin username</code>")
+        return
+
+    username = parts[2].lstrip("@").strip()
 
     found_uid = None
     for uid, u in users.items():
@@ -660,6 +730,8 @@ async def cmd_give(message: Message):
     user["subscription"] = sub
     user["sub_until_ts"] = None
     save_users(users)
+
+    log_action(message.from_user.username, "give", username, sub)
 
     await message.answer(f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b> навсегда.")
     try:
@@ -681,8 +753,8 @@ async def cmd_take(message: Message):
         return
 
     users = load_users()
-    if not is_creator(message):
-        await message.answer("Нет доступа. Снимать подписку могут только создатели.")
+    if not is_admin_user(message):
+        await message.answer("Нет доступа. Снимать подписку могут только админы/создатели.")
         return
 
     parts = message.text.split()
@@ -706,6 +778,8 @@ async def cmd_take(message: Message):
 
         user["can_choose_username"] = False
         save_users(users)
+
+        log_action(message.from_user.username, "take prava", username)
 
         await message.answer(f"✅ У пользователя @{username} снято право указывать юзернейм.")
         try:
@@ -743,6 +817,8 @@ async def cmd_take(message: Message):
     user["sub_until_ts"] = None
     save_users(users)
 
+    log_action(message.from_user.username, "take", username)
+
     await message.answer(f"✅ У пользователя @{username} подписка снята.")
     try:
         await bot.send_message(int(found_uid), "⚠️ Ваша подписка была снята.\n\nПо вопросам подписки — @delicotezx")
@@ -757,7 +833,7 @@ async def cmd_buy(message: Message):
     user = get_user(users, uid, message.from_user.username)
     reset_if_new_day(user)
 
-    if is_creator(message):
+    if is_admin_user(message):
         user["subscription"] = "admin"
 
     check_sub_expiry(user)
@@ -765,7 +841,6 @@ async def cmd_buy(message: Message):
     sub = get_subscription(users, message)
     extra = user.get("extra_lots", 0)
 
-    # если нет подписки, но есть extra_lots — используем его
     using_extra = False
     if not sub:
         if extra > 0:
@@ -785,7 +860,7 @@ async def cmd_buy(message: Message):
         if bonus > 0:
             user["bonus_lots"] = bonus - 1
             save_users(users)
-        elif using_extra or extra > 0:
+        elif extra > 0:
             using_extra = True
         else:
             save_users(users)
@@ -840,38 +915,4 @@ async def cmd_buy(message: Message):
     save_users(users)
 
     await message.answer(
-        offer_text(price, currency, lang, link, final_username),
-        reply_markup=offer_kb(final_username)
-    )
-
-
-@dp.message()
-async def echo(message: Message):
-    if not await require_subscription(message):
-        return
-
-    users = load_users()
-    uid = str(message.from_user.id)
-    get_user(users, uid, message.from_user.username)
-    save_users(users)
-
-    await message.answer(
-        "Я бот для сделок. Если у тебя есть предложение — открой его и нажми кнопку.\n"
-        "Профиль: /myprofile"
-    )
-
-
-async def main():
-    users = load_users()
-    shift_subscriptions_on_startup(users)
-
-    while True:
-        try:
-            await dp.start_polling(bot)
-        except Exception as e:
-            print(f"Ошибка запуска: {e}. Ждём 6 часов...")
-            await asyncio.sleep(6 * 60 * 60)
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+        offer_text(price, currency, lang, link
