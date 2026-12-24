@@ -129,8 +129,8 @@ async def cm(m):
  if s and x.get("sub_until_ts"):st+=f"\nОсталось: {fd(max(0,x['sub_until_ts']-int(time.time())))}"
  pt="\n\nПраво указывать юзернейм: <b>есть</b>"if cc(u,m)else""
  et=f"\n\nБонусных офферов без подписки: <b>{x['extra_lots']}</b>"if x.get("extra_lots",0)>0 else""
- bu=(await b.get_me()).username;rl=f"https://t.me/{bu}?start=ref_{i}"
- rt=f"\n\nРеферальная программа\nЗа 2 друга — 1 оффер.\nПриглашено: <b>{x.get('ref_count',0)}</b>\nБонусных: <b>{x.get('bonus_lots',0)}</b>\n{RL}"if False else f"\n\nРеферальная программа\nЗа 2 друга — 1 оффер.\nПриглашено: <b>{x.get('ref_count',0)}</b>\nБонусных: <b>{x.get('bonus_lots',0)}</b>\n{RL}"
+ bu=(await b.get_me()).username;RL=f"https://t.me/{bu}?start=ref_{i}"
+ rt=f"\n\nРеферальная программа\nЗа 2 друга — 1 оффер.\nПриглашено: <b>{x.get('ref_count',0)}</b>\nБонусных: <b>{x.get('bonus_lots',0)}</b>\n{RL}"
  await m.answer(f"<b>Профиль</b>\n━━━━━━━━━━━━━━━━━━━━\n\nID: <code>{i}</code>\nИмя: {m.from_user.full_name}\nЮзернейм: @{m.from_user.username or '—'}\n\n<b>Подписка</b>\n{st}{pt}{et}{rt}\n\nЛотов сегодня: {x['lots_today']}\n\nПо вопросам подписки — @{M}")
 @dp.message(Command("stats"))
 async def cst(m):
