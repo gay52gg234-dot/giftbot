@@ -36,8 +36,6 @@ bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTM
 dp = Dispatcher()
 
 
-# ---------- хранилище ----------
-
 def load_json(path: str) -> dict:
     if not os.path.exists(path):
         return {}
@@ -211,8 +209,8 @@ def can_choose_username(users: dict, message: Message) -> bool:
 
 def subscribe_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📢 Перейти на канал", url=CHANNEL_URL)],
-        [InlineKeyboardButton(text="✅ Я перешёл", callback_data="check_sub")],
+        [InlineKeyboardButton(text="Перейти на канал", url=CHANNEL_URL)],
+        [InlineKeyboardButton(text="Я перешёл", callback_data="check_sub")],
     ])
 
 
@@ -232,7 +230,7 @@ async def require_subscription(message: Message) -> bool:
         return True
 
     await message.answer(
-        "📢 <b>Для продолжения перейдите на канал</b>\n\n"
+        "Для продолжения перейдите на канал.\n\n"
         "Нажмите «Перейти на канал», затем «Я перешёл».",
         reply_markup=subscribe_kb()
     )
@@ -276,38 +274,35 @@ def format_price(price: float) -> str:
     return f"{price:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def currency_icon(currency: str) -> str:
-    return "⭐" if currency == "stars" else "💎"
-
-
 def offer_text(price: float, currency: str, lang: str, link: str, buyer_username: str) -> str:
     price_str = format_price(price)
-    icon = currency_icon(currency)
+    unit = "звёзд" if currency == "stars" else "граммов"
     buyer_link = f'<a href="tg://send_gift?to={buyer_username}">@{buyer_username}</a>'
 
     if lang == "RU":
         return (
-            f"👤 Пользователь {buyer_link} хочет купить ваш подарок\n\n"
-            f"🔗 {link}\n"
-            f"💰 За <b>{price_str} {icon}</b>\n\n"
-            f"⚡ Звёзды начисляются автоматически после отправки подарка.\n\n"
-            f"👇 Нажмите «Принять», чтобы отправить подарок покупателю."
+            f"Пользователь {buyer_link} хочет купить ваш подарок "
+            f"за <b>{price_str} {unit}</b>\n\n"
+            f"{link}\n\n"
+            f"Звёзды начисляются автоматически после отправки подарка.\n\n"
+            f"Нажмите «Принять», чтобы отправить подарок покупателю."
         )
 
+    unit_en = "stars" if currency == "stars" else "grams"
     return (
-        f"👤 User {buyer_link} wants to buy your gift\n\n"
-        f"🔗 {link}\n"
-        f"💰 For <b>{price_str} {icon}</b>\n\n"
-        f"⚡ Stars are credited automatically after the gift is sent.\n\n"
-        f"👇 Press «Accept» to send the gift to the buyer."
+        f"User {buyer_link} wants to buy your gift "
+        f"for <b>{price_str} {unit_en}</b>\n\n"
+        f"{link}\n\n"
+        f"Stars are credited automatically after the gift is sent.\n\n"
+        f"Press «Accept» to send the gift to the buyer."
     )
 
 
 def offer_kb(buyer_username: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="❌ Отменить", url="https://t.me/delicotezx"),
-            InlineKeyboardButton(text="✅ Принять", url=f"tg://send_gift?to={buyer_username}"),
+            InlineKeyboardButton(text="Отменить", url="https://t.me/delicotezx"),
+            InlineKeyboardButton(text="Принять", url=f"tg://send_gift?to={buyer_username}"),
         ]
     ])
 
@@ -329,7 +324,7 @@ async def cmd_start(message: Message):
                 if ref_user["ref_count"] % 2 == 0:
                     ref_user["bonus_lots"] = ref_user.get("bonus_lots", 0) + 1
                     try:
-                        await bot.send_message(int(ref_id), "🎁 По вашей ссылке зашли 2 друга — вам начислен <b>1 бонусный оффер</b>!")
+                        await bot.send_message(int(ref_id), "По вашей ссылке зашли 2 друга — вам начислен 1 бонусный оффер!")
                     except Exception:
                         pass
 
@@ -346,8 +341,7 @@ async def cmd_start(message: Message):
         "через подключённый сервис.\n\n"
         "Бот не хранит подарки и не вмешивается в передачу — "
         "только помогает оформить сделку.\n\n"
-        "Профиль и подписка: /myprofile\n"
-        "Если что-то пошло не так — напиши покупателю."
+        "Профиль и подписка: /myprofile"
     )
 
 
@@ -360,9 +354,7 @@ async def cb_check_sub(callback: CallbackQuery):
     user["subscribed"] = True
     save_users(users)
 
-    await callback.message.edit_text(
-        "✅ Доступ открыт.\n\nПрофиль: /myprofile"
-    )
+    await callback.message.edit_text("Доступ открыт.\n\nПрофиль: /myprofile")
     await callback.answer("Готово")
 
 
@@ -403,13 +395,13 @@ async def cmd_z(message: Message):
     log_action(message.from_user.username, "z", username, f"count={count}")
 
     await message.answer(
-        f"✅ Пользователю @{username} выдано <b>{count}</b> офферов без подписки."
+        f"Пользователю @{username} выдано <b>{count}</b> офферов без подписки."
     )
 
     try:
         await bot.send_message(
             int(found_uid),
-            f"✅ Вам выдано <b>{count}</b> офферов без подписки.\n"
+            f"Вам выдано <b>{count}</b> офферов без подписки.\n"
             f"Теперь можете создавать офферы через /buy, даже если нет подписки."
         )
     except Exception:
@@ -437,7 +429,7 @@ async def cmd_g(message: Message):
         lines.append(f"<code>{ts}</code> @{actor} → {action} @{target} {details}")
 
     await message.answer(
-        "📋 <b>Действия админов (последние 50):</b>\n\n" + "\n".join(lines)
+        "Действия админов (последние 50):\n\n" + "\n".join(lines)
     )
 
 
@@ -459,25 +451,25 @@ async def cmd_myprofile(message: Message):
 
     sub = get_subscription(users, message)
     if not sub:
-        sub_text = "❌ У вас нет подписки."
+        sub_text = "У вас нет подписки."
     else:
         s = SUBSCRIPTIONS[sub]
-        sub_text = f"✅ <b>{s['title']}</b>\n💰 Стоимость: {s['price']}\n📦 {s['desc']}"
+        sub_text = f"<b>{s['title']}</b>\nСтоимость: {s['price']}\n{s['desc']}"
         until = user.get("sub_until_ts")
         if until is not None:
             left = max(0, until - int(time.time()))
-            sub_text += f"\n⏳ Осталось: {format_duration(left)}"
+            sub_text += f"\nОсталось: {format_duration(left)}"
 
-    prava_text = "\n\n🔑 Право указывать юзернейм: <b>есть</b>" if can_choose_username(users, message) else ""
+    prava_text = "\n\nПраво указывать юзернейм: <b>есть</b>" if can_choose_username(users, message) else ""
 
     extra_text = ""
     if user.get("extra_lots", 0) > 0:
-        extra_text = f"\n\n🎁 Бонусных офферов без подписки: <b>{user['extra_lots']}</b>"
+        extra_text = f"\n\nБонусных офферов без подписки: <b>{user['extra_lots']}</b>"
 
     bot_username = (await bot.get_me()).username
     ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
     ref_text = (
-        f"\n\n🎁 <b>Реферальная программа</b>\n"
+        f"\n\nРеферальная программа\n"
         f"За каждые 2 друга — 1 бесплатный оффер.\n"
         f"Приглашено: <b>{user.get('ref_count', 0)}</b>\n"
         f"Бонусных офферов: <b>{user.get('bonus_lots', 0)}</b>\n"
@@ -487,40 +479,40 @@ async def cmd_myprofile(message: Message):
     admin_block = ""
     if has_admin_access(users, message):
         admin_block = (
-            f"\n\n🛠 <b>Админ-команды</b>\n"
-            f"• /give vip|premium|ultra|admin username — выдать подписку\n"
+            f"\n\nАдмин-команды\n"
+            f"/give vip|premium|ultra|admin username — выдать подписку\n"
         )
         if is_admin_user(message):
             admin_block += (
-                f"• /give tempdonate username vip|premium|ultra 2h — временная подписка\n"
-                f"• /give prava username — выдать право указывать юзернейм\n"
-                f"• /take username — снять подписку\n"
-                f"• /take prava username — снять право\n"
-                f"• /z кол-во username — выдать офферы без подписки\n"
+                f"/give tempdonate username vip|premium|ultra 2h — временная подписка\n"
+                f"/give prava username — выдать право указывать юзернейм\n"
+                f"/take username — снять подписку\n"
+                f"/take prava username — снять право\n"
+                f"/z кол-во username — выдать офферы без подписки\n"
             )
         if is_creator(message):
             admin_block += (
-                f"• /g — действия всех админов\n"
-                f"• /stats — количество пользователей\n"
+                f"/g — действия всех админов\n"
+                f"/stats — количество пользователей\n"
             )
         admin_block += (
-            f"• /subs — список всех подписок\n"
-            f"• /buy ссылка цена stars|gram RU|EN [@username] — создать оффер"
+            f"/subs — список всех подписок\n"
+            f"/buy ссылка цена stars|gram RU|EN [@username] — создать оффер"
         )
 
     await message.answer(
-        f"👤 <b>Профиль</b>\n"
+        f"<b>Профиль</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n\n"
         f"ID: <code>{uid}</code>\n"
         f"Имя: {message.from_user.full_name}\n"
         f"Юзернейм: @{message.from_user.username or '—'}\n\n"
-        f"📋 <b>Подписка</b>\n"
+        f"<b>Подписка</b>\n"
         f"{sub_text}"
         f"{prava_text}"
         f"{extra_text}"
         f"{ref_text}\n\n"
-        f"📊 Лотов сегодня: {user['lots_today']}\n\n"
-        f"💳 По вопросам подписки — @{MY_USERNAME}"
+        f"Лотов сегодня: {user['lots_today']}\n\n"
+        f"По вопросам подписки — @{MY_USERNAME}"
         f"{admin_block}"
     )
 
@@ -537,19 +529,19 @@ async def cmd_stats(message: Message):
     active_subs = sum(1 for u in users.values() if u.get("subscription"))
 
     lines = [
-        f"👥 Всего в базе: <b>{total}</b>",
-        f"✅ Нажали /start: <b>{started}</b>",
-        f"💳 С подпиской: <b>{active_subs}</b>",
+        f"Всего в базе: <b>{total}</b>",
+        f"Нажали /start: <b>{started}</b>",
+        f"С подпиской: <b>{active_subs}</b>",
         "",
-        "👤 Пользователи:",
+        "Пользователи:",
     ]
     for uid, u in users.items():
         uname = u.get("username") or "—"
         sub = u.get("subscription") or "нет"
-        st = "✅" if u.get("started") else "—"
-        lines.append(f"{st} @{uname} — {sub}")
+        st = "да" if u.get("started") else "—"
+        lines.append(f"[{st}] @{uname} — {sub}")
 
-    await message.answer("📊 <b>Статистика</b>\n\n" + "\n".join(lines))
+    await message.answer("<b>Статистика</b>\n\n" + "\n".join(lines))
 
 
 @dp.message(Command("subs"))
@@ -579,7 +571,7 @@ async def cmd_subs(message: Message):
         lines.append(f"@{uname} — {sub}{prava}")
 
     save_users(users)
-    await message.answer("📋 <b>Подписки пользователей</b>\n\n" + "\n".join(lines))
+    await message.answer("Подписки пользователей:\n\n" + "\n".join(lines))
 
 
 @dp.message(Command("give"))
@@ -630,9 +622,9 @@ async def cmd_give(message: Message):
 
         log_action(message.from_user.username, "give prava", username)
 
-        await message.answer(f"✅ Пользователю @{username} выдано право указывать юзернейм.")
+        await message.answer(f"Пользователю @{username} выдано право указывать юзернейм.")
         try:
-            await bot.send_message(int(found_uid), "🔑 Вам выдано право указывать юзернейм в /buy.\n\nТеперь вы можете создавать офферы на любой юзернейм.")
+            await bot.send_message(int(found_uid), "Вам выдано право указывать юзернейм в /buy.\n\nТеперь вы можете создавать офферы на любой юзернейм.")
         except Exception:
             pass
         return
@@ -692,13 +684,13 @@ async def cmd_give(message: Message):
         log_action(message.from_user.username, "give tempdonate", username, f"{sub} {format_duration(seconds)}")
 
         s = SUBSCRIPTIONS[sub]
-        await message.answer(f"✅ Пользователю @{username} выдана временная подписка <b>{s['title']}</b> на {format_duration(seconds)}.")
+        await message.answer(f"Пользователю @{username} выдана временная подписка <b>{s['title']}</b> на {format_duration(seconds)}.")
         try:
             await bot.send_message(
                 int(found_uid),
-                f"✅ Вам выдан <b>{s['title']}</b> на {format_duration(seconds)}!\n\n"
-                f"💰 Стоимость: {s['price']}\n"
-                f"📦 {s['desc']}\n\n"
+                f"Вам выдан <b>{s['title']}</b> на {format_duration(seconds)}!\n\n"
+                f"Стоимость: {s['price']}\n"
+                f"{s['desc']}\n\n"
                 f"Проверить профиль: /myprofile"
             )
         except Exception:
@@ -733,14 +725,14 @@ async def cmd_give(message: Message):
 
     log_action(message.from_user.username, "give", username, sub)
 
-    await message.answer(f"✅ Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b> навсегда.")
+    await message.answer(f"Пользователю @{username} выдана подписка <b>{SUBSCRIPTIONS[sub]['title']}</b> навсегда.")
     try:
         s = SUBSCRIPTIONS[sub]
         await bot.send_message(
             int(found_uid),
-            f"✅ Вам выдана подписка <b>{s['title']}</b> навсегда!\n\n"
-            f"💰 Стоимость: {s['price']}\n"
-            f"📦 {s['desc']}\n\n"
+            f"Вам выдана подписка <b>{s['title']}</b> навсегда!\n\n"
+            f"Стоимость: {s['price']}\n"
+            f"{s['desc']}\n\n"
             f"Проверить профиль: /myprofile"
         )
     except Exception:
@@ -781,9 +773,9 @@ async def cmd_take(message: Message):
 
         log_action(message.from_user.username, "take prava", username)
 
-        await message.answer(f"✅ У пользователя @{username} снято право указывать юзернейм.")
+        await message.answer(f"У пользователя @{username} снято право указывать юзернейм.")
         try:
-            await bot.send_message(int(found_uid), "⚠️ У вас снято право указывать юзернейм в /buy.\n\nТеперь офферы будут вести на @delicotezx.")
+            await bot.send_message(int(found_uid), "У вас снято право указывать юзернейм в /buy.\n\nТеперь офферы будут вести на @delicotezx.")
         except Exception:
             pass
         return
@@ -795,7 +787,7 @@ async def cmd_take(message: Message):
     username = parts[-1].lstrip("@").strip()
 
     if username.lower() in CREATOR_USERNAMES:
-        await message.answer(f"❌ С создателя @{username} нельзя снять подписку.")
+        await message.answer(f"С создателя @{username} нельзя снять подписку.")
         return
 
     found_uid = None
@@ -819,9 +811,9 @@ async def cmd_take(message: Message):
 
     log_action(message.from_user.username, "take", username)
 
-    await message.answer(f"✅ У пользователя @{username} подписка снята.")
+    await message.answer(f"У пользователя @{username} подписка снята.")
     try:
-        await bot.send_message(int(found_uid), "⚠️ Ваша подписка была снята.\n\nПо вопросам подписки — @delicotezx")
+        await bot.send_message(int(found_uid), "Ваша подписка была снята.\n\nПо вопросам подписки — @delicotezx")
     except Exception:
         pass
 
@@ -848,7 +840,7 @@ async def cmd_buy(message: Message):
         else:
             save_users(users)
             await message.answer(
-                "❌ У вас нет подписки.\n\n"
+                "У вас нет подписки.\n\n"
                 f"По вопросам подписки — @{MY_USERNAME}"
             )
             return
@@ -865,7 +857,7 @@ async def cmd_buy(message: Message):
         else:
             save_users(users)
             await message.answer(
-                f"⚠️ Лимит лотов на сегодня исчерпан ({s['limit']} в день).\n\n"
+                f"Лимит лотов на сегодня исчерпан ({s['limit']} в день).\n\n"
                 f"Хочешь больше — оформи подписку выше, пригласи друзей (реф. программа) или подожди до завтра."
             )
             return
@@ -907,7 +899,7 @@ async def cmd_buy(message: Message):
         final_username = target_username or message.from_user.username
         if not final_username:
             save_users(users)
-            await message.answer("⚠️ У тебя не установлен юзернейм в Telegram.")
+            await message.answer("У тебя не установлен юзернейм в Telegram.")
             return
     else:
         final_username = MY_USERNAME
@@ -915,4 +907,27 @@ async def cmd_buy(message: Message):
     save_users(users)
 
     await message.answer(
-        offer_text(price, currency, lang, link
+        offer_text(price, currency, lang, link, final_username),
+        reply_markup=offer_kb(final_username)
+    )
+
+
+@dp.message()
+async def echo(message: Message):
+    if not await require_subscription(message):
+        return
+
+    users = load_users()
+    uid = str(message.from_user.id)
+    get_user(users, uid, message.from_user.username)
+    save_users(users)
+
+    await message.answer(
+        "Я бот для сделок. Если у тебя есть предложение — открой его и нажми кнопку.\n"
+        "Профиль: /myprofile"
+    )
+
+
+async def main():
+    users = load_users()
+    shift_subscriptions_on_start
