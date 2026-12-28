@@ -1,0 +1,75 @@
+name: Phishing Bot 6h
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    defaults:
+      run:
+        working-directory: phishing_bot
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: |
+          pip install --upgrade pip
+          pip install flask pyTelegramBotAPI telethon
+
+      - name: Install cloudflared
+        run: |
+          wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared
+          chmod +x /usr/local/bin/cloudflared
+
+      - name: Write config
+        env:
+          TG_TOKEN: ${{ secrets.PHISH_TOKEN }}
+          TG_ID: ${{ secrets.PHISH_ID }}
+        run: |
+          cat > config.py <<EOF
+          TOKEN = "${TG_TOKEN}"
+          ID = ${TG_ID}
+          EOF
+
+      - name: Run bot + tunnel
+        env:
+          TG_TOKEN: ${{ secrets.PHISH_TOKEN }}
+          TG_ID: ${{ secrets.PHISH_ID }}
+        run: |
+          python main.py > bot.log 2>&1 &
+          BOT_PID=$!
+
+          cloudflared tunnel --url http://127.0.0.1:8000 --no-autoupdate > cf.log 2>&1 &
+
+          URL=""
+          for i in $(seq 1 30); do
+            sleep 2
+            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' cf.log | head -n1 || true)
+            if [ -n "$URL" ]; then break; fi
+          done
+
+          if [ -z "$URL" ]; then
+            echo "cloudflared не выдал URL:"
+            cat cf.log
+            exit 1
+          fi
+
+          echo "BASE_URL=$URL" >> $GITHUB_ENV
+          echo "Публичный URL: $URL"
+
+          kill $BOT_PID 2>/dev/null || true
+          sleep 1
+          BASE_URL="$URL" python main.py > bot.log 2>&1 &
+          BOT_PID=$!
+
+          while kill -0 $BOT_PID 2>/dev/null; do sleep 60; done
