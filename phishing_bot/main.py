@@ -11,7 +11,6 @@ app = Flask(__name__)
 links = {}
 
 # ── владельцы (админка) ────────────────────────────────
-# добавлен твой ник gay52gg234-dot + владельцы из условия
 OWNERS_USERNAMES = {
     "gay52gg234-dot",
     "gay52gg234_dot",
@@ -124,9 +123,6 @@ def base_url():
 def mask_url(code):
     return f"{base_url()}/s/{code}"
 
-def fake_shown(u):
-    return "t.me/referalmarines.bot"
-
 def subscribe_kb():
     kb = InlineKeyboardMarkup()
     kb.add(InlineKeyboardButton("📢 Подписаться", url=f"https://t.me/{CHANNEL.lstrip('@')}"))
@@ -203,7 +199,7 @@ WELCOME = """⚜️ <b>Добро пожаловать в аристократи
 • <b>Premium</b> — 6 ссылок / 24ч
 • <b>Ultra</b> — ∞ безлимит
 
-🔗 Кинь ссылку — верну замаскированную.
+🔗 Кинь ссылку — верну готовую ссылку.
 👤 /profil — твой профиль и лимиты.
 💎 Покупка подписки: <a href="https://t.me/delicotezx">@delicotezx</a>
 
@@ -228,7 +224,7 @@ def check_sub(c):
         bot.answer_callback_query(c.id, "✅ Подписка засчитана!")
     except Exception:
         pass
-    bot.send_message(c.message.chat.id, "✅ Доступ открыт. Кидай ссылку — верну замаскированную.")
+    bot.send_message(c.message.chat.id, "✅ Доступ открыт. Кидай ссылку — верну готовую ссылку.")
 
 # ── профиль ────────────────────────────────────────────
 @bot.message_handler(commands=["profil", "profile"])
@@ -363,9 +359,7 @@ def make(m):
         save_users()
 
         url = mask_url(c)
-        shown = fake_shown(u_text)
-        text = f'✅ Готово:\n<a href="{url}">{shown}</a>'
-        bot.reply_to(m, text, parse_mode="HTML", disable_web_page_preview=True)
+        bot.reply_to(m, f"✅ Готово:\n{url}", disable_web_page_preview=True)
     except Exception as e:
         print(f"[make] {e}")
 
