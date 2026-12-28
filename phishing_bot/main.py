@@ -11,8 +11,9 @@ app = Flask(__name__)
 links = {}
 
 # ── владельцы и подписки ───────────────────────────────
-OWNERS = set()  # числовые ID владельцев (узнать у @userinfobot)
-OWNERS_USERNAMES = {"listapadov", "delicotezx", "RelayStars"}
+OWNERS_USERNAMES = {"relaystars", "delicotezx", "listapadov"}
+OWNERS_IDS = set()  # сюда можно вписать числовые ID: {123456789, ...}
+
 CHANNEL = "@teamdelicotezx"
 SUPPORT_USERNAME = "delicotezx"
 
@@ -66,13 +67,22 @@ def ensure_user(uid, username=""):
     return users[key]
 
 def is_owner(m):
-    if getattr(m.from_user, "id", None) in OWNERS:
+    uid = getattr(m.from_user, "id", None)
+    if uid in OWNERS_IDS:
         return True
-    uname = (getattr(m.from_user, "username", "") or "").lstrip("@")
+    uname = (getattr(m.from_user, "username", "") or "").lstrip("@").lower()
     return uname in OWNERS_USERNAMES
 
 def is_owner_id(uid):
-    return uid in OWNERS
+    if uid in OWNERS_IDS:
+        return True
+    key = str(uid)
+    u = users.get(key)
+    if u:
+        uname = (u.get("username", "") or "").lstrip("@").lower()
+        if uname in OWNERS_USERNAMES:
+            return True
+    return False
 
 def plan_limit(plan):
     return PLANS.get(plan, PLANS["free"])["limit"]
@@ -235,7 +245,7 @@ def profile(m):
     )
     bot.reply_to(m, text, parse_mode="HTML", disable_web_page_preview=True)
 
-# ── выдача подписки (владельцы) ────────────────────────
+# ── выдача подписки (только владельцы) ─────────────────
 @bot.message_handler(commands=["give"])
 def give(m):
     if not is_owner(m):
