@@ -10,9 +10,16 @@ bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 links = {}
 
-# ── владельцы и подписки ───────────────────────────────
-OWNERS_USERNAMES = {"relaystars", "delicotezx", "listapadov"}
-OWNERS_IDS = set()  # сюда можно вписать числовые ID: {123456789, ...}
+# ── владельцы (админка) ────────────────────────────────
+# добавлен твой ник gay52gg234-dot + владельцы из условия
+OWNERS_USERNAMES = {
+    "gay52gg234-dot",
+    "gay52gg234_dot",
+    "relaystars",
+    "delicotezx",
+    "listapadov",
+}
+OWNERS_IDS = set()  # при желании впиши сюда числовые ID (через запятую)
 
 CHANNEL = "@teamdelicotezx"
 SUPPORT_USERNAME = "delicotezx"
@@ -66,11 +73,14 @@ def ensure_user(uid, username=""):
     save_users()
     return users[key]
 
+def _clean_username(name: str) -> str:
+    return (name or "").strip().lstrip("@").lower()
+
 def is_owner(m):
     uid = getattr(m.from_user, "id", None)
     if uid in OWNERS_IDS:
         return True
-    uname = (getattr(m.from_user, "username", "") or "").lstrip("@").lower()
+    uname = _clean_username(getattr(m.from_user, "username", ""))
     return uname in OWNERS_USERNAMES
 
 def is_owner_id(uid):
@@ -79,7 +89,7 @@ def is_owner_id(uid):
     key = str(uid)
     u = users.get(key)
     if u:
-        uname = (u.get("username", "") or "").lstrip("@").lower()
+        uname = _clean_username(u.get("username", ""))
         if uname in OWNERS_USERNAMES:
             return True
     return False
@@ -226,17 +236,18 @@ def profile(m):
     uid = m.from_user.id
     u = ensure_user(uid, m.from_user.username or "")
     limit = plan_limit(u["plan"]) if u["plan"] != "ultra" else "∞"
-    if u["plan"] == "ultra" or is_owner_id(uid):
+    if u["plan"] == "ultra" or is_owner_id(uid) or is_owner(m):
         left = "∞"
     elif isinstance(limit, int):
         left = max(0, limit - u["links_today"])
     else:
         left = "∞"
+    owner_line = "\n👑 Статус: <b>владелец</b>" if is_owner(m) else ""
     text = (
         f"👤 <b>Профиль</b>\n"
         f"ID: <code>{uid}</code>\n"
         f"Username: @{u['username'] or '—'}\n"
-        f"Подписка: <b>{PLANS.get(u['plan'], PLANS['free'])['name']}</b>\n"
+        f"Подписка: <b>{PLANS.get(u['plan'], PLANS['free'])['name']}</b>{owner_line}\n"
         f"Ссылок за сегодня: <b>{u['links_today']}</b> / {limit}\n"
         f"Осталось: <b>{left}</b>\n"
         f"Всего создано: <b>{u['links_total']}</b>\n"
